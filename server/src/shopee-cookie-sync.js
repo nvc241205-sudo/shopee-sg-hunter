@@ -413,10 +413,33 @@ async function ensureShopeeAccountsTable(db) {
   } catch (_) {}
 }
 
+async function isCdpPortAlive(port, timeoutMs = 800) {
+  if (!port) return false;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return r.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function closeBrowserViaCdp(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1200) });
+    if (!r.ok) return;
+    const v = await r.json();
+    if (v?.webSocketDebuggerUrl) {
+      await cdpCallOnce(v.webSocketDebuggerUrl, 'Browser.close', {}, 2500).catch(() => {});
+    }
+  } catch (_) {}
+}
+
 function allocateAccountCdpPort() {
   const used = new Set();
   for (const w of activeAccountWindows.values()) {
-    if (w.proc && w.proc.exitCode === null && w.port) used.add(w.port);
+    if (w && w.open && w.port) used.add(w.port);
   }
   for (let p = ACCOUNT_CDP_BASE_PORT; p < ACCOUNT_CDP_BASE_PORT + 40; p++) {
     if (!used.has(p)) return p;
@@ -451,17 +474,27 @@ async function readShopeeCookiesOnPort(port) {
 export async function listShopeeAccounts(db) {
   await ensureShopeeAccountsTable(db);
   const rows = await db.all(`SELECT * FROM shopee_cookie_accounts ORDER BY created_at ASC`);
-  return rows.map((r) => {
-    const win = activeAccountWindows.get(r.id);
-    const isOpen = Boolean(win && win.proc && win.proc.exitCode === null);
-    if (win && !isOpen) activeAccountWindows.delete(r.id);
-    return {
-      ...r,
-      has_cookie: Boolean(r.cookie_header && r.cookie_count > 0),
-      browser_open: isOpen,
-      live_note: isOpen && win?.note ? win.note : '',
-    };
-  });
+  const checked = await Promise.all(
+    rows.map(async (r) => {
+      const win = activeAccountWindows.get(r.id);
+      let isOpen = false;
+      if (win && win.port) {
+        const procAlive = Boolean(win.proc && win.proc.exitCode === null);
+        // Edge/Chrome on Windows often hands off from launcher process to a sibling process while keeping CDP port alive!
+        const cdpAlive = await isCdpPortAlive(win.port, 700);
+        const recentlyOpened = Date.now() - Number(win.openedAt || 0) < 6000;
+        isOpen = procAlive || cdpAlive || recentlyOpened;
+        if (!isOpen) activeAccountWindows.delete(r.id);
+      }
+      return {
+        ...r,
+        has_cookie: Boolean(r.cookie_header && r.cookie_count > 0),
+        browser_open: isOpen,
+        live_note: isOpen && win?.note ? win.note : '',
+      };
+    })
+  );
+  return checked;
 }
 
 export async function createShopeeAccount(db, input = {}) {
@@ -630,6 +663,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
   const hasCookieToInject = Boolean(acc.cookie_header && String(acc.cookie_header).trim());
 
   const args = [
+    '--new-window',
     `--remote-debugging-port=${port}`,
     '--remote-allow-origins=*',
     `--user-data-dir=${profileDir}`,
@@ -651,6 +685,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
     proc,
     port,
     open: true,
+    openedAt: Date.now(),
     captured: false,
     note: hasCookieToInject
       ? `Đang nạp Cookie Web & mở "${acc.label}" trên Shopee.sg...`
@@ -659,9 +694,13 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
   };
   activeAccountWindows.set(id, winState);
 
-  proc.on('exit', () => {
+  proc.on('exit', async () => {
+    // Wait briefly and check CDP port: Edge/Chrome launcher may hand off window to sibling process while port stays live!
+    await sleep(1200);
     const cur = activeAccountWindows.get(id);
-    if (cur === winState) {
+    if (cur !== winState) return;
+    const stillAlive = await isCdpPortAlive(port, 900);
+    if (!stillAlive) {
       cur.open = false;
       activeAccountWindows.delete(id);
     }
@@ -671,9 +710,9 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
   if (hasCookieToInject) {
     (async () => {
       try {
-        const deadline = Date.now() + 12000;
+        const deadline = Date.now() + 14000;
         let wsUrl = '';
-        while (Date.now() < deadline && proc.exitCode === null) {
+        while (Date.now() < deadline && activeAccountWindows.get(id) === winState) {
           await sleep(250);
           try {
             const lr = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1200) });
@@ -729,16 +768,18 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
     })();
   }
 
-  // Passive human-in-the-loop watcher: auto-captures once user finishes login/verification transition
+  // Passive human-in-the-loop watcher: auto-captures ONLY after user completes login/verification (real SPC_U + SPC_ST!)
   const myToken = winState.watcherToken;
   (async () => {
     let initialSpcSt = '';
     let sawChallenge = false;
+    let missCount = 0;
     const deadline = Date.now() + 300000;
-    await sleep(2500);
-    while (activeAccountWindows.get(id)?.watcherToken === myToken && proc.exitCode === null && Date.now() < deadline) {
+    await sleep(3000);
+    while (activeAccountWindows.get(id)?.watcherToken === myToken && Date.now() < deadline) {
       try {
         const snap = await readShopeeCookiesOnPort(port);
+        missCount = 0;
         if (!initialSpcSt && snap.spcSt) initialSpcSt = snap.spcSt;
         const isChallenge = /\/verify|\/buyer\/login|captcha|security/i.test(snap.url);
         if (isChallenge) {
@@ -751,8 +792,16 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
             return;
           }
         }
-      } catch (_) {}
-      await sleep(1600);
+      } catch (_) {
+        missCount++;
+        if (missCount >= 4 && !(await isCdpPortAlive(port, 700))) {
+          if (activeAccountWindows.get(id)?.watcherToken === myToken) {
+            activeAccountWindows.delete(id);
+          }
+          return;
+        }
+      }
+      await sleep(1800);
     }
   })();
 
@@ -764,16 +813,22 @@ export async function captureShopeeAccountCookie({ db, id, closeAfter = true }) 
   const acc = await db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
   if (!acc) throw new Error('Không tìm thấy tài khoản.');
   const win = activeAccountWindows.get(id);
-  if (!win || !win.proc || win.proc.exitCode !== null) {
-    throw new Error(`Cửa sổ trình duyệt của "${acc.label}" chưa mở. Hãy bấm "🔑 Mở trình duyệt" trước.`);
+  const portAlive = win && win.port ? await isCdpPortAlive(win.port, 1200) : false;
+  if (!win || !portAlive) {
+    if (win) activeAccountWindows.delete(id);
+    throw new Error(
+      `Cửa sổ trình duyệt của "${acc.label}" chưa mở (hoặc đã đóng). Hãy bấm nút "${acc.cookie_header ? '🔑 Mở bằng Cookie' : '🌐 Mở đăng nhập'}" trước, sau khi vào Shopee.sg / xác minh xong mới bấm "📥 Lấy Cookie"!`
+    );
   }
 
   const snap = await readShopeeCookiesOnPort(win.port);
   if (!snap.header || snap.cookies.length < 2) {
-    throw new Error('Chưa đọc được Cookie shopee.sg. Hãy đăng nhập shopee.sg trên cửa sổ vừa mở trước.');
+    throw new Error('Chưa đọc được Cookie shopee.sg. Hãy đảm bảo cửa sổ đang mở trang shopee.sg.');
   }
-  if (!snap.spcSt && !snap.csrf) {
-    throw new Error('Chưa thấy phiên đăng nhập (SPC_ST / csrftoken). Hãy hoàn tất đăng nhập rồi bấm Lấy Cookie.');
+  if (!snap.spcU || !snap.spcSt) {
+    throw new Error(
+      'Tài khoản trên cửa sổ chưa đăng nhập (chỉ thấy cookie khách, thiếu SPC_U / SPC_ST). Hãy đăng nhập tài khoản Shopee SG xong rồi bấm "📥 Lấy Cookie" lại!'
+    );
   }
 
   const pushed = await pushLiveShopeeCookieToDb(db, {
@@ -808,7 +863,8 @@ export async function captureShopeeAccountCookie({ db, id, closeAfter = true }) 
   win.note = note;
   if (closeAfter) {
     win.watcherToken++;
-    try { win.proc.kill(); } catch (_) {}
+    await closeBrowserViaCdp(win.port);
+    try { if (win.proc && win.proc.exitCode === null) win.proc.kill(); } catch (_) {}
     activeAccountWindows.delete(id);
   }
 

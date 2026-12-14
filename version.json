@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.4.1",
-  "build": 7,
-  "releasedAt": "2026-12-14T04:25:02.722Z",
-  "notes": "Nâng cấp Nhập JSON Web (hỗ trợ Cookie-Editor, J2Team, Key-Value, chọn nhiều file .json cùng lúc, xem trước hợp lệ trực tiếp, giữ nguyên đầy đủ domain/httpOnly/sameSite khi mở trình duyệt đăng nhập)."
+  "version": "2.4.2",
+  "build": 8,
+  "releasedAt": "2026-12-14T04:36:36.765Z",
+  "notes": "Sua loi bao cua so chua mo khi Edge/Chrome chuyen tien trinh + chan luu nham cookie khach (guest)"
 }
