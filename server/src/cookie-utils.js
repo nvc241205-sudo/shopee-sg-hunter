@@ -113,23 +113,47 @@ export function parseUniversalCookies(rawInput, fallbackUrl = 'https://www.meta.
   let rawList = [];
   let detectedUrl = '';
 
-  // 1) JSON Array or J2Team JSON Object
-  if (text.startsWith('[') || text.startsWith('{')) {
+  // 1) JSON Array, J2Team Object ({ url, cookies: [...] }), or Key-Value Map ({ SPC_ST: "...", SPC_U: "..." })
+  const cleanedText = text.replace(/^\uFEFF/, '').trim();
+  if (cleanedText.startsWith('[') || cleanedText.startsWith('{')) {
     let parsed;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(cleanedText);
     } catch (e) {
-      throw new Error('JSON Cookie không đúng cú pháp: ' + e.message);
+      // Tolerate trailing commas often hand-edited in JSON files
+      try {
+        parsed = JSON.parse(cleanedText.replace(/,\s*([}\]])/g, '$1'));
+      } catch (_) {
+        throw new Error('JSON Cookie không đúng cú pháp: ' + e.message);
+      }
     }
     if (Array.isArray(parsed)) {
       rawList = parsed;
     } else if (parsed && Array.isArray(parsed.cookies)) {
       rawList = parsed.cookies;
       if (parsed.url && /^https?:\/\//i.test(parsed.url)) detectedUrl = parsed.url;
+    } else if (parsed && Array.isArray(parsed.data)) {
+      rawList = parsed.data;
+    } else if (parsed && typeof parsed.cookie === 'string' && parsed.cookie.includes('=')) {
+      const stripped = parsed.cookie.replace(/^cookie\s*:\s*/i, '').trim();
+      for (const pair of stripped.split(';')) {
+        const eqIdx = pair.indexOf('=');
+        if (eqIdx <= 0) continue;
+        rawList.push({ name: pair.slice(0, eqIdx).trim(), value: pair.slice(eqIdx + 1).trim() });
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      // Key-value JSON map: { "SPC_ST": "...", "SPC_U": "...", "csrftoken": "..." }
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!k || v === null || v === undefined || typeof v === 'object') continue;
+        rawList.push({ name: String(k).trim(), value: String(v) });
+      }
+      if (!rawList.length) {
+        throw new Error('JSON Cookie phải là mảng [...], J2Team { cookies: [...] }, hoặc object { "SPC_ST": "..." }.');
+      }
     } else {
-      throw new Error('JSON Cookie phải là mảng [...] hoặc đối tượng J2Team { cookies: [...] }.');
+      throw new Error('JSON Cookie phải là mảng [...] hoặc đối tượng { cookies: [...] }.');
     }
-  } else if (text.includes('\t') && text.split(/\r?\n/).some((l) => l.split('\t').length >= 7)) {
+  } else if (cleanedText.includes('\t') && cleanedText.split(/\r?\n/).some((l) => l.split('\t').length >= 7)) {
     // 2) Netscape HTTP Cookie File format
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();

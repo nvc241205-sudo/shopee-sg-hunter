@@ -104,6 +104,7 @@ import {
   captureShopeeAccountCookie,
   syncAllAccountsToPool,
   importExistingPoolToAccounts,
+  importShopeeJsonEntries,
 } from './shopee-cookie-sync.js';
 import {
   getAgentPipelineConfig,
@@ -1188,6 +1189,22 @@ export async function startServer(opts = {}) {
       if (req.method === 'POST' && pathname === '/api/shopee-accounts/import-from-pool') {
         const out = await importExistingPoolToAccounts(db);
         return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee-accounts/import-json') {
+        const body = await readJsonBody(req);
+        try {
+          const out = await importShopeeJsonEntries(db, {
+            entries: Array.isArray(body.entries) ? body.entries : [],
+            rawJson: body.raw_json || body.json || '',
+            label: body.label || '',
+            proxy: body.proxy || '',
+            pool: body.pool || 'storefront',
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
       }
 
       const sgAccOpenMatch = pathname.match(/^\/api\/shopee-accounts\/([^/]+)\/open$/);

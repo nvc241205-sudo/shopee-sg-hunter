@@ -310,20 +310,39 @@
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const lines = text.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
-      if (lines.length) {
-        const cur = sfPoolInput.value.trim();
-        sfPoolInput.value = cur ? `${cur}\n${lines.join('\n')}` : lines.join('\n');
-        dedupMultiline(sfPoolInput);
-        updatePoolCounters();
-        const st = document.getElementById('affPoolStatusMsg');
+      const text = (await file.text()).replace(/^\uFEFF/, '').trim();
+      const st = document.getElementById('affPoolStatusMsg');
+      if (text.startsWith('[') || text.startsWith('{')) {
+        const res = await api('/api/shopee-accounts/import-json', {
+          method: 'POST',
+          body: JSON.stringify({
+            raw_json: text,
+            label: String(file.name || '').replace(/\.json$/i, ''),
+            pool: 'storefront',
+          }),
+        });
+        await Promise.all([loadCommissionResources(false), loadShopeeAccounts(false)]);
         if (st) {
-          st.textContent = `✓ Đã nạp ${lines.length} dòng từ ${file.name}. Bấm "Lưu Bể Cookie" để áp dụng!`;
+          st.textContent = `✓ Đã tự chuyển đổi file JSON (${file.name}) & lưu ${res.total} nick vào Bể Cookie + Quản lý tài khoản!`;
           st.className = 'status-msg text-green';
         }
+      } else {
+        const lines = text.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+        if (lines.length) {
+          const cur = sfPoolInput.value.trim();
+          sfPoolInput.value = cur ? `${cur}\n${lines.join('\n')}` : lines.join('\n');
+          dedupMultiline(sfPoolInput);
+          updatePoolCounters();
+          if (st) {
+            st.textContent = `✓ Đã nạp ${lines.length} dòng từ ${file.name}. Bấm "Lưu Bể Cookie" để áp dụng!`;
+            st.className = 'status-msg text-green';
+          }
+        }
       }
-    } catch (_) {}
+    } catch (err) {
+      const st = document.getElementById('affPoolStatusMsg');
+      if (st) { st.textContent = '✕ Lỗi đọc file: ' + (err?.message || err); st.className = 'status-msg text-red'; }
+    }
     e.target.value = '';
   });
   document.getElementById('ptnApiKey').addEventListener('focus', (e) => {
@@ -5860,7 +5879,8 @@
             <div class="btn-group" style="gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn ${a.browser_open ? 'btn-ghost' : 'btn-primary'} btn-xs sg-acc-open" data-id="${esc(a.id)}">${a.has_cookie ? '🔑 Mở bằng Cookie' : '🌐 Mở đăng nhập'}</button>
               <button type="button" class="btn ${a.browser_open ? 'btn-primary' : 'btn-ghost'} btn-xs sg-acc-capture" data-id="${esc(a.id)}" title="Hút toàn bộ Cookie shopee.sg (kèm HttpOnly) từ cửa sổ đang mở &amp; đẩy vào Bể Cookie">📥 Lấy Cookie</button>
-              <button type="button" class="btn btn-ghost btn-xs sg-acc-paste-ck" data-id="${esc(a.id)}" title="Dán Cookie Web mới vào nick này">🍪 Dán Cookie</button>
+              <button type="button" class="btn btn-ghost btn-xs sg-acc-paste-ck" data-id="${esc(a.id)}" title="Dán Cookie Web hoặc nạp file .json mới vào nick này">🍪 Dán / JSON</button>
+              ${a.cookies_json ? `<button type="button" class="btn btn-ghost btn-xs sg-acc-copy-json" data-id="${esc(a.id)}" title="Copy định dạng JSON Cookie-Editor">JSON</button>` : ''}
               ${a.has_cookie ? `<button type="button" class="btn btn-ghost btn-xs sg-acc-copy-ck" data-id="${esc(a.id)}">Copy</button>` : ''}
               <button type="button" class="btn btn-ghost btn-xs sg-acc-del" data-id="${esc(a.id)}" title="Xóa tài khoản &amp; Profile">✕</button>
             </div>
@@ -5920,23 +5940,48 @@
         const acc = cachedSgAccounts.find((x) => x.id === btn.dataset.id);
         if (!acc) return;
         showModal(
-          `🍪 Nạp Cookie Web cho "${esc(acc.label)}"`,
+          `🍪 Nạp Cookie Web / JSON cho "${esc(acc.label)}"`,
           `<div class="form-stack">
-            <p class="muted">Dán chuỗi Cookie Header (<code>SPC_ST=...; SPC_U=...; csrftoken=...</code>) hoặc JSON từ Cookie-Editor. Sau khi lưu, bấm <strong>🔑 Mở bằng Cookie</strong> để mở cửa sổ đăng nhập sẵn!</p>
-            <textarea id="modalPasteSgCookie" rows="4" class="mono-input" placeholder="Dán Cookie Web Shopee SG tại đây..."></textarea>
+            <div class="field-label-row">
+              <p class="muted" style="margin:0;">Dán JSON (Cookie-Editor, J2Team, Key-Value) hoặc chuỗi Header <code>SPC_ST=...</code>.</p>
+              <button type="button" id="btnModalPickJsonFile" class="btn btn-ghost btn-xs">📁 Chọn file .json</button>
+              <input type="file" id="modalJsonFileInput" accept=".json,.txt" class="hidden" />
+            </div>
+            <textarea id="modalPasteSgCookie" rows="5" class="mono-input" placeholder='[{"name":"SPC_ST","value":"...","domain":".shopee.sg"}] hoặc SPC_ST=...; SPC_U=...'></textarea>
+            <div id="modalJsonPreviewHint" class="prod-sub muted"></div>
             <div class="btn-group">
               <button type="button" id="btnModalSaveSgCk" class="btn btn-primary btn-sm">💾 Lưu &amp; Đẩy vào Bể Cookie</button>
               <button type="button" id="btnModalSaveOpenSgCk" class="btn btn-ghost btn-sm">🔑 Lưu &amp; Mở trình duyệt ngay</button>
             </div>
           </div>`
         );
+        const updateModalPreview = () => {
+          const hint = document.getElementById('modalJsonPreviewHint');
+          const raw = (document.getElementById('modalPasteSgCookie')?.value || '').trim();
+          if (!hint) return;
+          const info = inspectWebJsonClient(raw);
+          hint.textContent = info.text;
+          hint.className = `prod-sub ${info.ok ? 'text-green' : info.err ? 'text-red' : 'muted'}`;
+        };
+        document.getElementById('modalPasteSgCookie')?.addEventListener('input', updateModalPreview);
+        document.getElementById('btnModalPickJsonFile')?.addEventListener('click', () => {
+          document.getElementById('modalJsonFileInput')?.click();
+        });
+        document.getElementById('modalJsonFileInput')?.addEventListener('change', async (ev) => {
+          const f = ev.target.files?.[0];
+          if (!f) return;
+          const txt = await f.text();
+          const ta = document.getElementById('modalPasteSgCookie');
+          if (ta) ta.value = txt;
+          updateModalPreview();
+        });
         const saveCookieFromModal = async (andOpen) => {
           const raw = (document.getElementById('modalPasteSgCookie')?.value || '').trim();
           if (!raw) return;
           try {
             await api(`/api/shopee-accounts/${encodeURIComponent(acc.id)}`, {
               method: 'PATCH',
-              body: JSON.stringify({ cookie_header: raw }),
+              body: JSON.stringify({ cookies_json: raw }),
             });
             document.getElementById('modalClose')?.click();
             if (andOpen) {
@@ -5950,6 +5995,19 @@
         };
         document.getElementById('btnModalSaveSgCk')?.addEventListener('click', () => saveCookieFromModal(false));
         document.getElementById('btnModalSaveOpenSgCk')?.addEventListener('click', () => saveCookieFromModal(true));
+      });
+    });
+
+    tbody.querySelectorAll('.sg-acc-copy-json').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const acc = cachedSgAccounts.find((x) => x.id === btn.dataset.id);
+        if (!acc?.cookies_json) return;
+        try {
+          await navigator.clipboard.writeText(acc.cookies_json);
+          const orig = btn.textContent;
+          btn.textContent = '✓ JSON';
+          setTimeout(() => { btn.textContent = orig; }, 1200);
+        } catch (_) {}
       });
     });
 
@@ -5988,16 +6046,165 @@
     } catch (_) {}
   }
 
-  document.getElementById('btnToggleAddSgAcc')?.addEventListener('click', () => {
+  function inspectWebJsonClient(raw) {
+    const t = String(raw || '').replace(/^\uFEFF/, '').trim();
+    if (!t) return { ok: false, err: false, text: 'Chưa dán JSON' };
+    if (t.startsWith('[') || t.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(t.replace(/,\s*([}\]])/g, '$1'));
+        if (
+          Array.isArray(parsed) &&
+          parsed.length > 0 &&
+          parsed.every((x) => x && typeof x === 'object' && (Array.isArray(x.cookies) || typeof x.cookie === 'string'))
+        ) {
+          return { ok: true, err: false, text: `✓ Phát hiện mảng ${parsed.length} tài khoản JSON sẵn sàng nhập` };
+        }
+        let arr = [];
+        if (Array.isArray(parsed)) arr = parsed;
+        else if (Array.isArray(parsed.cookies)) arr = parsed.cookies;
+        else if (Array.isArray(parsed.data)) arr = parsed.data;
+        else if (parsed && typeof parsed === 'object') {
+          arr = Object.entries(parsed)
+            .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
+            .map(([name, value]) => ({ name, value: String(value) }));
+        }
+        if (!arr.length) return { ok: false, err: true, text: '✕ JSON rỗng, không thấy cookie nào' };
+        const byName = new Map(arr.map((c) => [String(c.name || '').toLowerCase(), String(c.value ?? '')]));
+        const spcU = byName.get('spc_u') || '';
+        const hasSt = byName.has('spc_st');
+        const hasCsrf = byName.has('csrftoken');
+        const flags = [hasSt ? 'SPC_ST' : '', hasCsrf ? 'csrftoken' : ''].filter(Boolean).join(' + ');
+        return {
+          ok: true,
+          err: false,
+          text: `✓ JSON hợp lệ: ${arr.length} cookie${spcU && spcU !== '-' ? ` · SPC_U=${spcU}` : ''}${flags ? ` · có ${flags}` : ''}`,
+        };
+      } catch (e) {
+        return { ok: false, err: true, text: '✕ JSON chưa đúng cú pháp: ' + e.message };
+      }
+    }
+    const pairs = t.split(';').filter((s) => s.includes('=')).length;
+    if (pairs > 0) return { ok: true, err: false, text: `✓ Chuỗi Cookie Header: ${pairs} cặp giá trị` };
+    return { ok: false, err: true, text: '✕ Không nhận diện được định dạng Cookie JSON hoặc Header' };
+  }
+
+  function closeAllSgAccDrawers() {
+    document.getElementById('sgAccJsonBox')?.classList.add('hidden');
+    document.getElementById('sgAccAddBox')?.classList.add('hidden');
     document.getElementById('sgAccBulkBox')?.classList.add('hidden');
-    document.getElementById('sgAccAddBox')?.classList.toggle('hidden');
+  }
+
+  document.getElementById('btnToggleJsonSgAcc')?.addEventListener('click', () => {
+    const box = document.getElementById('sgAccJsonBox');
+    const willOpen = box?.classList.contains('hidden');
+    closeAllSgAccDrawers();
+    if (willOpen) box?.classList.remove('hidden');
+  });
+  document.getElementById('btnCancelJsonSgAcc')?.addEventListener('click', () => {
+    document.getElementById('sgAccJsonBox')?.classList.add('hidden');
+  });
+
+  document.getElementById('sgJsonInput')?.addEventListener('input', (e) => {
+    const hint = document.getElementById('sgJsonPreviewHint');
+    if (!hint) return;
+    const info = inspectWebJsonClient(e.target.value);
+    hint.textContent = info.text;
+    hint.className = `prod-sub ${info.ok ? 'text-green' : info.err ? 'text-red' : 'muted'}`;
+  });
+
+  document.getElementById('btnPickSgJsonFiles')?.addEventListener('click', () => {
+    document.getElementById('sgJsonFileInput')?.click();
+  });
+
+  document.getElementById('sgJsonFileInput')?.addEventListener('change', async (ev) => {
+    const files = Array.from(ev.target.files || []);
+    ev.target.value = '';
+    if (!files.length) return;
+    try {
+      const entries = [];
+      for (const f of files) {
+        const text = await f.text();
+        const baseName = String(f.name || '').replace(/\.(json|txt)$/i, '').trim();
+        entries.push({ label: baseName, raw: text });
+      }
+      const res = await api('/api/shopee-accounts/import-json', {
+        method: 'POST',
+        body: JSON.stringify({
+          entries,
+          proxy: document.getElementById('sgJsonProxy')?.value.trim() || '',
+          pool: document.getElementById('sgJsonPool')?.value || 'storefront',
+        }),
+      });
+      document.getElementById('sgAccJsonBox')?.classList.add('hidden');
+      setSgAccMsg(
+        `✓ Đã nhập ${res.total} file JSON Web (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật theo SPC_U) & tự đồng bộ vào Bể Cookie!`,
+        'ok'
+      );
+      await Promise.all([loadShopeeAccounts(false), loadCommissionResources(false)]);
+    } catch (e) {
+      setSgAccMsg('✕ Lỗi nhập file JSON: ' + e.message, 'err');
+    }
+  });
+
+  async function submitSgJsonImport(openAfter = false) {
+    const raw = (document.getElementById('sgJsonInput')?.value || '').trim();
+    if (!raw) {
+      setSgAccMsg('⚠️ Hãy dán nội dung JSON Cookie Web hoặc chọn file .json trước.', 'err');
+      return;
+    }
+    try {
+      const res = await api('/api/shopee-accounts/import-json', {
+        method: 'POST',
+        body: JSON.stringify({
+          raw_json: raw,
+          label: document.getElementById('sgJsonLabel')?.value.trim() || '',
+          proxy: document.getElementById('sgJsonProxy')?.value.trim() || '',
+          pool: document.getElementById('sgJsonPool')?.value || 'storefront',
+        }),
+      });
+      ['sgJsonInput', 'sgJsonLabel', 'sgJsonProxy'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      const hint = document.getElementById('sgJsonPreviewHint');
+      if (hint) { hint.textContent = 'Chưa dán JSON'; hint.className = 'prod-sub muted'; }
+      document.getElementById('sgAccJsonBox')?.classList.add('hidden');
+
+      if (openAfter && res.firstAccountId) {
+        await api(`/api/shopee-accounts/${encodeURIComponent(res.firstAccountId)}/open`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        setSgAccMsg(`✓ Đã nhập JSON Web & mở trình duyệt đăng nhập sẵn (${res.total} nick)!`, 'info');
+      } else {
+        setSgAccMsg(
+          `✓ Đã nhập JSON Web (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật) & tự đẩy vào Bể Cookie!`,
+          'ok'
+        );
+      }
+      await Promise.all([loadShopeeAccounts(false), loadCommissionResources(false)]);
+    } catch (e) {
+      setSgAccMsg('✕ ' + e.message, 'err');
+    }
+  }
+
+  document.getElementById('btnDoImportSgJson')?.addEventListener('click', () => submitSgJsonImport(false));
+  document.getElementById('btnDoImportOpenSgJson')?.addEventListener('click', () => submitSgJsonImport(true));
+
+  document.getElementById('btnToggleAddSgAcc')?.addEventListener('click', () => {
+    const box = document.getElementById('sgAccAddBox');
+    const willOpen = box?.classList.contains('hidden');
+    closeAllSgAccDrawers();
+    if (willOpen) box?.classList.remove('hidden');
   });
   document.getElementById('btnCancelAddSgAcc')?.addEventListener('click', () => {
     document.getElementById('sgAccAddBox')?.classList.add('hidden');
   });
   document.getElementById('btnToggleBulkSgAcc')?.addEventListener('click', () => {
-    document.getElementById('sgAccAddBox')?.classList.add('hidden');
-    document.getElementById('sgAccBulkBox')?.classList.toggle('hidden');
+    const box = document.getElementById('sgAccBulkBox');
+    const willOpen = box?.classList.contains('hidden');
+    closeAllSgAccDrawers();
+    if (willOpen) box?.classList.remove('hidden');
   });
   document.getElementById('btnCancelBulkSgAcc')?.addEventListener('click', () => {
     document.getElementById('sgAccBulkBox')?.classList.add('hidden');

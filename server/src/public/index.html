@@ -475,8 +475,8 @@
               <div class="field">
                 <div class="field-label-row">
                   <label for="sfPoolInput">1. <code>cookies</code> — Cookie Shopee SG đi cào SP</label>
-                  <button type="button" id="btnImportCookieTxt" class="btn btn-ghost btn-xs">Nạp file .txt</button>
-                  <input type="file" id="cookieTxtFileInput" accept=".txt,.csv" class="hidden" />
+                  <button type="button" id="btnImportCookieTxt" class="btn btn-ghost btn-xs">Nạp file .txt / .json</button>
+                  <input type="file" id="cookieTxtFileInput" accept=".txt,.csv,.json" class="hidden" />
                 </div>
                 <textarea id="sfPoolInput" class="mono-input" rows="4" placeholder="csrftoken=xxx; SPC_U=123456; SPC_ST=yyy | host:port:user:pass"></textarea>
               </div>
@@ -507,10 +507,54 @@
             </div>
             <div class="btn-group" style="flex-wrap:wrap;">
               <span id="sgAccCountBadge" class="badge badge-blue">0 tài khoản</span>
-              <button type="button" id="btnToggleAddSgAcc" class="btn btn-primary btn-sm">+ Thêm tài khoản</button>
+              <button type="button" id="btnToggleJsonSgAcc" class="btn btn-primary btn-sm">📂 Nhập JSON Web</button>
+              <button type="button" id="btnToggleAddSgAcc" class="btn btn-ghost btn-sm">+ Thêm tài khoản</button>
               <button type="button" id="btnToggleBulkSgAcc" class="btn btn-ghost btn-sm">📋 Nhập nhiều nick</button>
               <button type="button" id="btnImportPoolToAccs" class="btn btn-ghost btn-sm" title="Tự động chuyển các Cookie đang có trong Bể Cookie lên danh sách tài khoản để quản lý riêng">⬇️ Nạp từ Bể Cookie</button>
               <button type="button" id="btnSyncAllSgAccs" class="btn btn-ghost btn-sm" title="Đẩy toàn bộ Cookie mới nhất của tất cả tài khoản xuống Bể Cookie">🔄 Đồng bộ tất cả vào Bể</button>
+            </div>
+          </div>
+
+          <!-- DEDICATED WEB COOKIE JSON IMPORT DRAWER (SINGLE / MULTI-FILE .JSON + LIVE PREVIEW) -->
+          <div id="sgAccJsonBox" class="ag-batch-drawer hidden" style="margin-bottom:14px;">
+            <div class="field-label-row" style="margin-bottom:8px;gap:10px;flex-wrap:wrap;">
+              <div>
+                <strong style="font-size:13px;">📂 Nhập Cookie JSON Web (Cookie-Editor · J2Team · EditThisCookie · Key-Value · Nhiều tài khoản)</strong>
+                <p class="muted" style="margin-top:2px;">Giữ nguyên đầy đủ <code>domain</code>, <code>httpOnly</code>, <code>sameSite</code>, <code>expirationDate</code> khi mở đăng nhập trình duyệt và tự đẩy vào Bể Cookie.</p>
+              </div>
+              <div class="btn-group">
+                <button type="button" id="btnPickSgJsonFiles" class="btn btn-primary btn-sm">📁 Chọn 1 hoặc nhiều file .json</button>
+                <input type="file" id="sgJsonFileInput" accept=".json,.txt" multiple class="hidden" />
+              </div>
+            </div>
+            <div class="filter-row" style="gap:10px;margin-bottom:10px;">
+              <div class="field grow">
+                <label for="sgJsonLabel">Tên nick (để trống tự lấy theo <code>SPC_U</code>)</label>
+                <input type="text" id="sgJsonLabel" placeholder="VD: Nick SG JSON #1" />
+              </div>
+              <div class="field grow">
+                <label for="sgJsonProxy">Proxy riêng (tùy chọn)</label>
+                <input type="text" id="sgJsonProxy" class="mono" placeholder="ip:port:user:pass" />
+              </div>
+              <div class="field">
+                <label for="sgJsonPool">Đẩy vào bể</label>
+                <select id="sgJsonPool" style="min-width:130px;">
+                  <option value="storefront" selected>Cào SP (chính)</option>
+                  <option value="affiliate">Affiliate HH</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <div class="field-label-row">
+                <label for="sgJsonInput">Dán trực tiếp JSON Cookie Web (<code>[...]</code>, <code>{"cookies":[...]}</code>, hoặc <code>{"SPC_ST":"..."}</code>)</label>
+                <span id="sgJsonPreviewHint" class="prod-sub muted">Chưa dán JSON</span>
+              </div>
+              <textarea id="sgJsonInput" rows="5" class="mono-input" placeholder='[{"name":"SPC_ST","value":"...","domain":".shopee.sg","httpOnly":true,"secure":true}, ...]'></textarea>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btnDoImportSgJson" class="btn btn-primary btn-sm">💾 Nhập JSON &amp; Lưu vào Bể</button>
+              <button type="button" id="btnDoImportOpenSgJson" class="btn btn-ghost btn-sm">🔑 Nhập JSON &amp; Mở đăng nhập ngay</button>
+              <button type="button" id="btnCancelJsonSgAcc" class="btn btn-ghost btn-sm">Đóng</button>
             </div>
           </div>
 

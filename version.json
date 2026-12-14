@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.4.0",
-  "build": 6,
-  "releasedAt": "2026-12-14T04:17:08.291Z",
-  "notes": "Thêm Quản Lý Tài Khoản Shopee SG (mỗi nick 1 Profile trình duyệt riêng, đăng nhập sẵn bằng Cookie Web qua CDP, tự hút Cookie mới & đồng bộ thẳng vào Bể Cookie)."
+  "version": "2.4.1",
+  "build": 7,
+  "releasedAt": "2026-12-14T04:25:02.722Z",
+  "notes": "Nâng cấp Nhập JSON Web (hỗ trợ Cookie-Editor, J2Team, Key-Value, chọn nhiều file .json cùng lúc, xem trước hợp lệ trực tiếp, giữ nguyên đầy đủ domain/httpOnly/sameSite khi mở trình duyệt đăng nhập)."
 }
