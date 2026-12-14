@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.4.2",
-  "build": 8,
-  "releasedAt": "2026-12-14T04:36:36.765Z",
-  "notes": "Sua loi bao cua so chua mo khi Edge/Chrome chuyen tien trinh + chan luu nham cookie khach (guest)"
+  "version": "2.4.3",
+  "build": 9,
+  "releasedAt": "2026-12-14T06:36:59.121Z",
+  "notes": "Sua loi Buoc 4 khong lay duoc anh: tang timeout 60-120s, tu xoay Cookie khoe va toi uu 5x8/8x10 lo (329 SP/phut)"
 }

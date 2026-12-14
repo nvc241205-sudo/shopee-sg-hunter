@@ -210,23 +210,23 @@
           <div class="ui-chip-section">
             <span class="ui-chip-label">Chế độ tốc độ</span>
             <div class="ui-chip-group" id="agSpeedModeChips" role="radiogroup" aria-label="Chế độ tốc độ">
-              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 12×8 lô</button>
-              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 20×10 lô</button>
-              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 6×5 lô</button>
+              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 5×8 lô</button>
+              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 8×10 lô</button>
+              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 3×8 lô</button>
             </div>
             <select id="agSpeedPreset" class="hidden" aria-hidden="true">
-              <option value="turbo" selected>Turbo (12×8 lô + Cookie)</option>
-              <option value="max">Siêu tốc Max (20×10 lô)</option>
-              <option value="safe">An toàn (6×5 lô)</option>
+              <option value="turbo" selected>Turbo (5×8 lô + Cookie)</option>
+              <option value="max">Siêu tốc Max (8×10 lô)</option>
+              <option value="safe">An toàn (3×8 lô)</option>
             </select>
           </div>
 
           <div class="ui-chip-section" style="gap:6px;">
             <span class="ui-chip-label">Luồng check ảnh</span>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="agImgThreads" min="1" max="64" value="12" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API lấy ảnh &amp; mô tả song song (tối đa 64 luồng)" />
+              <input type="number" id="agImgThreads" min="1" max="64" value="5" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API ảnh song song (mức tối ưu 3–8 luồng đạt ~300 SP/phút, để quá cao >12 dễ bị API bóp băng thông)" />
               <span class="muted" style="font-size:11.5px;">luồng ×</span>
-              <input type="number" id="agImgBatchSize" min="1" max="15" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (1–15 SP/lô)" />
+              <input type="number" id="agImgBatchSize" min="1" max="15" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (khuyên dùng 8–10 SP/lô)" />
               <span class="muted" style="font-size:11.5px;">SP/lô</span>
             </div>
           </div>

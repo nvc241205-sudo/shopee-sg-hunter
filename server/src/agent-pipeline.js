@@ -177,9 +177,9 @@ function attachVideoScore(item) {
 }
 
 const SPEED_PRESET_THREADS = {
-  safe: { imgConcurrency: 6, imgBatchSize: 5, maxKwPartner: 4, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (6×5 lô + Cookie)' },
-  turbo: { imgConcurrency: 12, imgBatchSize: 8, maxKwPartner: 10, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (12×8 lô + Cookie)' },
-  max: { imgConcurrency: 20, imgBatchSize: 10, maxKwPartner: 16, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (20×10 lô + Cookie)' },
+  safe: { imgConcurrency: 3, imgBatchSize: 8, maxKwPartner: 4, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (3×8 lô + Cookie)' },
+  turbo: { imgConcurrency: 5, imgBatchSize: 8, maxKwPartner: 10, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (5×8 lô + Cookie)' },
+  max: { imgConcurrency: 8, imgBatchSize: 10, maxKwPartner: 16, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (8×10 lô + Cookie)' },
 };
 
 const GIFT_FAKE_REGEX = /not for sale|\[gwp\]|\bgwp\b|free gift|gift with purchase|do not buy|complimentary/i;
@@ -1054,19 +1054,19 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, sho
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ urls: [url], cookie: cookieStr || '', delay: 0 }),
-        signal: AbortSignal.timeout(18000),
+        signal: AbortSignal.timeout(45000),
       });
       const data = await resp.json().catch(() => null);
       const first = Array.isArray(data?.results) ? data.results[0] : null;
       const parsed = parseRawAssetResult(first);
       if (parsed) return parsed;
-      lastErr = String(first?.error || data?.error || data?.message || 'API ảnh không trả kết quả');
+      lastErr = String(first?.error || data?.error || data?.message || `HTTP ${resp.status}`);
     } catch (e) {
       lastErr = String(e.message || e);
       isNetErr = NETWORK_DROP_RE.test(lastErr);
     }
     if (attempt <= maxRetries) {
-      const waitMs = isNetErr ? netBackoffs[Math.min(attempt - 1, netBackoffs.length - 1)] : 500 * attempt;
+      const waitMs = isNetErr ? netBackoffs[Math.min(attempt - 1, netBackoffs.length - 1)] : 800 * attempt;
       await sleepInterruptible(waitMs, shouldStop);
     }
   }
@@ -1074,58 +1074,81 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, sho
 }
 
 /**
- * Step 4 BATCH helper: Sends 1–15 URLs per HTTP request using user's SG cookie (rotated across workers).
- * Returns a Map<url, assetResult>. Retries automatically on brief network drops, and runs any missing-URL
- * fallback IN PARALLEL (never sequential!) so a failing cookie never stalls Step 4 to 1 SP/phút.
+ * Step 4 BATCH helper: Sends 1–15 URLs per HTTP request using healthy rotated SG cookies.
+ * Uses generous dynamic timeout (60s–120s for batches, 45s for single-URL fallback) so slower API responses
+ * (~15–25s/req) never get prematurely aborted. Tracks per-cookie health to skip bad cookies automatically.
  */
-async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx = 0, shouldStop = null) {
+async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx = 0, shouldStop = null, cookieFails = null) {
   const out = new Map();
   if (!urls.length) return out;
-  const cookies = Array.isArray(cookieList) && cookieList.length ? cookieList : [''];
-  const primaryCookie = cookies[workerIdx % cookies.length] || '';
+  const rawCookies = Array.isArray(cookieList) && cookieList.length ? cookieList : [''];
+  // Prefer cookies with fewest consecutive failures
+  const ordered = [...rawCookies].sort((a, b) => (cookieFails?.get(a) || 0) - (cookieFails?.get(b) || 0));
+  const healthyPool = ordered.filter((c) => (cookieFails?.get(c) || 0) < 3);
+  const pool = healthyPool.length ? healthyPool : ordered;
+  const primaryCookie = pool[workerIdx % pool.length] || '';
+  const batchTimeoutMs = Math.min(120000, Math.max(60000, urls.length * 12000));
   const netBackoffs = [2500, 5000];
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (shouldStop && shouldStop()) return out;
+    const ck = attempt === 1 ? primaryCookie : pool[(workerIdx + 1) % pool.length] || primaryCookie;
     try {
       const resp = await fetch(IMAGE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ urls, cookie: primaryCookie, delay: 0 }),
-        signal: AbortSignal.timeout(26000),
+        body: JSON.stringify({ urls, cookie: ck, delay: 0 }),
+        signal: AbortSignal.timeout(batchTimeoutMs),
       });
       const data = await resp.json().catch(() => null);
       const results = Array.isArray(data?.results) ? data.results : [];
+      let gotAny = 0;
       for (let i = 0; i < results.length; i++) {
         const rec = results[i];
         const u = String(rec?.url || urls[i] || '').trim();
         const parsed = parseRawAssetResult(rec);
-        if (u && parsed) out.set(u, parsed);
+        if (u && parsed) {
+          out.set(u, parsed);
+          gotAny++;
+        }
       }
+      if (gotAny > 0) {
+        if (cookieFails) cookieFails.set(ck, 0);
+        break;
+      }
+      if (cookieFails) cookieFails.set(ck, (cookieFails.get(ck) || 0) + 1);
+      // If batch got 0 hits and we have another cookie, retry once with alternate cookie
+      if (attempt === 1 && pool.length > 1) continue;
       break;
     } catch (e) {
       const msg = String(e?.message || e);
-      if (NETWORK_DROP_RE.test(msg) && attempt < 2) {
-        await sleepInterruptible(netBackoffs[attempt - 1], shouldStop);
+      if (cookieFails) cookieFails.set(ck, (cookieFails.get(ck) || 0) + 1);
+      if (attempt < 2) {
+        await sleepInterruptible(NETWORK_DROP_RE.test(msg) ? netBackoffs[0] : 1000, shouldStop);
         continue;
       }
       break;
     }
   }
 
-  // Parallel fast fallback for missing URLs (rotates to alternate cookie — never blocks sequentially!)
+  // Parallel fast fallback for any remaining missing URLs (max 4 concurrent per worker, 45s timeout)
   const missing = urls.filter((u) => !out.has(u));
   if (missing.length > 0 && !(shouldStop && shouldStop())) {
-    const altCookie = cookies[(workerIdx + 1) % cookies.length] || primaryCookie;
-    const settled = await Promise.all(
-      missing.map(async (u, idx) => {
-        const ck = idx % 2 === 0 ? altCookie : cookies[(workerIdx + 2) % cookies.length] || '';
-        const single = await fetchSingleProductAssets(u, ck, 1, shouldStop);
-        return [u, single];
-      })
-    );
-    for (const [u, res] of settled) {
-      out.set(u, res);
+    const altCookie = pool[(workerIdx + 1) % pool.length] || primaryCookie;
+    const CHUNK = 4;
+    for (let i = 0; i < missing.length; i += CHUNK) {
+      if (shouldStop && shouldStop()) break;
+      const slice = missing.slice(i, i + CHUNK);
+      const settled = await Promise.all(
+        slice.map(async (u, idx) => {
+          const ck = pool[(workerIdx + 1 + idx) % pool.length] || altCookie;
+          const single = await fetchSingleProductAssets(u, ck, 1, shouldStop);
+          return [u, single];
+        })
+      );
+      for (const [u, res] of settled) {
+        out.set(u, res);
+      }
     }
   }
   return out;
@@ -1597,8 +1620,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       };
 
       let cacheFlushCounter = 0;
+      const imgCookieFails = new Map();
 
-      // ---- STEP 4 CONSUMERS: BATCHED + USER-COOKIE ROTATING + AUTO-CHECKPOINT ----
+      // ---- STEP 4 CONSUMERS: BATCHED + HEALTHY-COOKIE ROTATING + AUTO-CHECKPOINT ----
       const assetWorker = async (workerIdx) => {
         if (workerIdx > 0) await sleepInterruptible(workerIdx * 280, () => agentRun.stopRequested);
         while (!agentRun.stopRequested) {
@@ -1629,7 +1653,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 toFetchUrls,
                 uniqueImgCookies.length ? uniqueImgCookies : [''],
                 workerIdx,
-                () => agentRun.stopRequested
+                () => agentRun.stopRequested,
+                imgCookieFails
               )
             : new Map();
 

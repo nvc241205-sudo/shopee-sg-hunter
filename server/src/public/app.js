@@ -5059,9 +5059,9 @@
   });
 
   const SPEED_CHIP_DEFAULTS = {
-    safe: { threads: 6, batch: 5 },
-    turbo: { threads: 12, batch: 8 },
-    max: { threads: 20, batch: 10 },
+    safe: { threads: 3, batch: 8 },
+    turbo: { threads: 5, batch: 8 },
+    max: { threads: 8, batch: 10 },
   };
 
   document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
