@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Shopee SG Team Intel — Worker & Muse Agent v2.1",
+  "version": "2.1.0",
+  "description": "Multi-Chrome Server Worker & Muse AI Browser Executor cho Shopee Singapore (shopee.sg / affiliate.shopee.sg).",
+  "host_permissions": [
+    "https://*.shopee.sg/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*/worker-bootstrap*",
+        "http://localhost/*/worker-bootstrap*",
+        "http://127.0.0.1/worker-bootstrap*",
+        "http://localhost/worker-bootstrap*"
+      ],
+      "js": ["content-bootstrap.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.shopee.sg/*"],
+      "js": ["scripts/main-interceptor.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*.shopee.sg/*"],
+      "js": ["content-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://*.shopee.sg/*"],
+      "js": ["content-panel.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Shopee SG Worker v2</title>
+  <style>
+    body {
+      margin: 0;
+      width: 330px;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #141922;
+      color: #e7ecf5;
+      font-size: 13px;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid #283345;
+    }
+    .head h2 { margin: 0; font-size: 14.5px; }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #253042;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 9px; }
+    .field label { font-size: 11.5px; color: #95a3b9; font-weight: 600; }
+    input[type="text"], input[type="password"] {
+      background: #1d2533;
+      color: #fff;
+      border: 1px solid #2e3b50;
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 12.5px;
+      outline: none;
+    }
+    input:focus { border-color: #ee4d2d; }
+    .chk { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; font-size: 12.5px; cursor: pointer; }
+    .status-box {
+      background: #1d2533;
+      border: 1px solid #2e3b50;
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-size: 12px;
+      color: #93c5fd;
+      margin: 10px 0;
+    }
+    .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      border: 0;
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-weight: 700;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn-save { background: #ee4d2d; color: #fff; }
+    .btn-dash { background: #263246; color: #e7ecf5; border: 1px solid #374763; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <h2>🇸🇬 Shopee SG Worker v2</h2>
+    <span id="connPill" class="pill">...</span>
+  </div>
+
+  <div class="field">
+    <label>Central Server URL (Local hoặc VPS)</label>
+    <input type="text" id="serverUrl" placeholder="http://localhost:8787" />
+  </div>
+  <div class="field">
+    <label>Tên Profile GPM / AdsPower</label>
+    <input type="text" id="workerName" placeholder="VD: GPM-SG-01" />
+  </div>
+  <div class="field">
+    <label>Team API Key (nếu bật trên Server)</label>
+    <input type="password" id="teamKey" placeholder="Để trống nếu mặc định" />
+  </div>
+
+  <label class="chk"><input type="checkbox" id="enabled" /> <span>Bật tự động nhận việc từ Server</span></label>
+  <label class="chk"><input type="checkbox" id="allowStorefront" /> <span>Quét Storefront (<code>shopee.sg</code>)</span></label>
+  <label class="chk"><input type="checkbox" id="allowAffiliate" /> <span>Tra Hoa hồng (<code>affiliate.shopee.sg</code>)</span></label>
+
+  <div class="status-box" id="statusNote">Đang kiểm tra trạng thái...</div>
+
+  <div class="btns">
+    <button id="saveBtn" class="btn-save">💾 Lưu &amp; Kết nối</button>
+    <button id="dashBtn" class="btn-dash">📊 Mở Dashboard</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

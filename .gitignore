@@ -1,0 +1,20 @@
+# Private user data, SQLite databases, cookies, API keys, Chrome profiles, tunnel binaries
+data/
+runtime/
+dist/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+*.xlsx
+*.csv
+*.zip
+*.old
+ShopeeSGHunter.exe
+node_modules/
+.DS_Store
+Thumbs.db

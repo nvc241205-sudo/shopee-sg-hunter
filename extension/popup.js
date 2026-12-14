@@ -1,0 +1,43 @@
+(function () {
+  'use strict';
+
+  function render(st) {
+    if (!st) return;
+    document.getElementById('serverUrl').value = st.serverUrl || 'http://localhost:8787';
+    document.getElementById('workerName').value = st.workerName || st.workerId || '';
+    document.getElementById('teamKey').value = st.teamKey || '';
+    document.getElementById('enabled').checked = st.enabled !== false;
+    document.getElementById('allowStorefront').checked = st.allowStorefront !== false;
+    document.getElementById('allowAffiliate').checked = st.allowAffiliate !== false;
+
+    const pill = document.getElementById('connPill');
+    pill.textContent = st.serverOk ? '🟢 Connected' : '🔴 Offline';
+    pill.style.color = st.serverOk ? '#4ade80' : '#f87171';
+    document.getElementById('statusNote').textContent = `ID: ${st.workerId} · ${st.note || ''}`;
+  }
+
+  chrome.runtime.sendMessage({ type: 'GET_WORKER_STATE' }, render);
+
+  document.getElementById('saveBtn').addEventListener('click', () => {
+    const nameVal = document.getElementById('workerName').value.trim();
+    const cfg = {
+      serverUrl: document.getElementById('serverUrl').value.trim() || 'http://localhost:8787',
+      workerName: nameVal,
+      workerId: nameVal ? nameVal.replace(/\s+/g, '-') : undefined,
+      teamKey: document.getElementById('teamKey').value.trim(),
+      enabled: document.getElementById('enabled').checked,
+      allowStorefront: document.getElementById('allowStorefront').checked,
+      allowAffiliate: document.getElementById('allowAffiliate').checked,
+    };
+    document.getElementById('statusNote').textContent = 'Đang lưu & kết nối tới Server...';
+    chrome.runtime.sendMessage({ type: 'UPDATE_CONFIG', config: cfg }, (resp) => {
+      if (resp && resp.config) {
+        render(Object.assign({}, resp.config, resp.runtime));
+      }
+    });
+  });
+
+  document.getElementById('dashBtn').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'OPEN_DASHBOARD' });
+  });
+})();

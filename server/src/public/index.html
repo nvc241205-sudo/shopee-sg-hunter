@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shopee SG Hunter — Product UI Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo-badge">SG</span>
+      <div>
+        <h1>Shopee SG Hunter</h1>
+        <p><code>shopee.sg</code> · Automation Studio · <strong>SGD (S$)</strong></p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="openDataDirBtn" class="btn btn-ghost btn-sm adv-only" title="Mở thư mục chứa SQLite DB & Chrome Profiles trên máy">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        Thư mục Data
+      </button>
+      <input type="password" id="teamKeyInput" class="adv-only" placeholder="API Key (nếu bật)" style="width:130px;padding:5px 8px;" />
+      <button type="button" id="btnOpenWorkspaceModal" class="btn btn-ghost btn-sm" title="Chuyển hoặc tạo không gian riêng cho từng người (?user=ten)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span id="workspaceCurrentLabel">Kho chính</span>
+      </button>
+      <button type="button" id="btnToggleAdvMode" class="btn btn-ghost btn-sm" title="Hiện / ẩn các mục nâng cao ít dùng (Đa Chrome, Tự đăng nhập Muse...)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Nâng cao
+      </button>
+      <div class="theme-picker-wrap" id="themePickerWrap">
+        <button id="themeToggleBtn" class="btn btn-ghost btn-sm" title="Đổi giao diện màu sắc & nền">
+          <span class="theme-dot"></span>
+          <span id="themeCurrentLabel">Product UI Light</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <button type="button" id="btnAppUpdate" class="btn btn-ghost btn-sm" title="Kiểm tra & tự động cập nhật bản mới từ GitHub">
+        <span id="appVersionLabel">v2.1.0</span>
+      </button>
+      <button id="refreshBtn" class="btn btn-ghost btn-sm" title="Làm mới dữ liệu" aria-label="Làm mới">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- PRODUCT UI STYLEGUIDE UNDERLINE TAB BAR -->
+  <div class="nav-bar">
+    <nav class="nav-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="tab-agent-pipeline" id="navAgentPipeline" role="tab" aria-selected="true">
+        Chạy Pipeline
+      </button>
+      <button class="tab-btn" data-tab="tab-api-settings" id="navApiSettings" role="tab" aria-selected="false">
+        Cài đặt &amp; API
+      </button>
+      <button class="tab-btn" data-tab="tab-agent-logs" id="navAgentLogs" role="tab" aria-selected="false">
+        Lịch sử / Log
+        <span id="agLogsNavCount" class="badge badge-gray" style="margin-left:2px;">0</span>
+      </button>
+
+      <span class="nav-sep adv-only"></span>
+      <button class="tab-btn adv-only" data-tab="tab-muse-autologin">
+        Tự Đăng Nhập Muse
+      </button>
+      <button class="tab-btn adv-only" data-tab="tab-chrome">
+        Đa Chrome
+      </button>
+    </nav>
+
+    <div class="readiness-strip">
+      <span id="pillPartnerApi" class="badge badge-gray">Partner API: Chưa gắn</span>
+      <span id="pillOpenApi" class="badge badge-gray adv-only">Open API: Chưa gắn</span>
+      <span id="pillAffCookie" class="badge badge-gray">Cookie SG: 0</span>
+    </div>
+  </div>
+
+  <main class="container">
+    <!-- ==================================================================== -->
+    <!-- TAB 1: CHẠY PIPELINE (AI AGENT 5 BƯỚC — CLEAN LIGHT MODE)            -->
+    <!-- ==================================================================== -->
+    <section id="tab-agent-pipeline" class="tab-pane active">
+      <!-- 4-STATE SEMANTIC ALERT BANNER (Success / Info / Warning / Error) -->
+      <div id="agStatusAlert" class="ui-alert ui-alert-info" role="status" style="margin-bottom:14px;">
+        <span id="agStatusAlertIcon" class="ui-alert-icon" aria-hidden="true">i</span>
+        <span id="agStatusAlertText" class="ui-alert-text">Đang kiểm tra kết nối API &amp; trạng thái AI Agent 5 bước...</span>
+        <button type="button" id="btnAlertOpenSettings" class="ui-text-link">Cài đặt API →</button>
+      </div>
+
+      <!-- AUTO-CHECKPOINT RECOVERY BANNER (Shown when an interrupted session exists) -->
+      <div id="agResumeBanner" class="ui-alert ui-alert-warning hidden" role="region" aria-label="Khôi phục phiên cào dở" style="margin-bottom:20px;flex-wrap:wrap;gap:12px;">
+        <span class="ui-alert-icon has-emj" aria-hidden="true"><span class="emj emj-wiggle">💾</span></span>
+        <div class="ui-alert-text" id="agResumeBannerText" style="min-width:240px;">
+          Phát hiện phiên cào dở đã được lưu tự động.
+        </div>
+        <div class="btn-group" style="margin-left:auto;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnAgResumeCheckpoint" class="btn btn-primary btn-sm">▶ Tiếp tục cào nốt</button>
+          <button type="button" id="btnAgExportCheckpoint" class="btn btn-ghost btn-sm">📥 Xuất SP đã cào được</button>
+          <button type="button" id="btnAgDiscardCheckpoint" class="btn btn-ghost btn-sm">✕ Bỏ phiên dở</button>
+        </div>
+      </div>
+
+      <!-- CARD 1: COMMAND & CONFIGURATION CARD -->
+      <div class="card ui-card-spacious" style="margin-bottom:20px;">
+        <div class="card-head" style="margin-bottom:18px;">
+          <div>
+            <h2 class="ui-h2"><span class="emj emj-float" aria-hidden="true">🤖</span> Quy Trình AI Agent Tự Động (5 Bước)</h2>
+            <p class="muted">
+              1. Muse API tìm từ khóa → 2. Shopee API cào SP → 3. Lọc HH &gt; 1 USD (SGD) → 4. Lấy ảnh &amp; mô tả → 5. Xuất <code>flow-video-mau.xlsx</code> (sheet <code>San pham</code>).
+            </p>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btnAgentDownloadXlsx" class="btn btn-ghost btn-sm hidden">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Tải file Excel mới nhất
+            </button>
+            <button type="button" id="btnAgentOpenOutDir" class="btn btn-ghost btn-sm">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              Mở thư mục xuất
+            </button>
+          </div>
+        </div>
+
+        <!-- PRIMARY HERO INPUT ROW -->
+        <div class="ag-cmd-row" style="margin-bottom:18px;">
+          <div class="field grow" style="min-width:280px;">
+            <label for="agNicheInput">Chủ đề / Ngách sản phẩm (Tiếng Việt hoặc Anh)</label>
+            <div class="search-input-wrap">
+              <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="agNicheInput" class="ui-input-lg" placeholder="VD: smart kitchen gadgets, bàn phím chuột máy tính, đồ thú cưng..." value="smart kitchen gadgets" />
+            </div>
+          </div>
+          <div class="btn-group" style="align-self:flex-end;">
+            <button type="button" id="btnAgentStart" class="btn btn-primary ui-btn-lg">
+              <span class="emj emj-rocket-hover" aria-hidden="true">🚀</span>
+              Chạy AI Agent 5 Bước
+            </button>
+            <button type="button" id="btnAgentStop" class="btn btn-danger ui-btn-lg hidden">
+              <span class="emj" aria-hidden="true">⏹</span>
+              Dừng
+            </button>
+          </div>
+        </div>
+
+        <!-- CLEAN PARAMETER ROW -->
+        <div class="filter-row" style="margin-bottom:18px;gap:14px;">
+          <div class="field">
+            <label for="agKwCount">Số từ khóa (Muse)</label>
+            <input type="number" id="agKwCount" min="1" value="15" style="width:110px;" />
+          </div>
+          <div class="field">
+            <label for="agMinUsd">Hoa hồng &gt; (USD)</label>
+            <input type="number" id="agMinUsd" step="0.1" min="0" value="1.0" style="width:105px;" />
+          </div>
+          <div class="field">
+            <div class="field-label-row" style="gap:4px;">
+              <label for="agPreMinPrice">Giá từ–đến (S$)</label>
+              <button type="button" id="btnPrePriceSweetSpot" class="ui-text-link" style="padding:0 4px;font-size:11px;" title="Lọc ngay tầm giá dễ chốt S$15–S$90 trước Bước 4 để bỏ qua 70% SP đắt và check ảnh nhanh gấp 4×">15–90</button>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <input type="number" id="agPreMinPrice" min="0" step="1" placeholder="0" title="Giá tối thiểu trước khi cào ảnh (0 = không giới hạn)" style="width:68px;" />
+              <input type="number" id="agPreMaxPrice" min="0" step="1" placeholder="Max" title="Giá tối đa trước khi cào ảnh (để trống = không giới hạn)" style="width:68px;" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="agUsdToSgd">Tỷ giá USD→SGD</label>
+            <input type="number" id="agUsdToSgd" step="0.01" min="0.5" value="1.35" style="width:100px;" />
+          </div>
+          <div class="field">
+            <label for="agMaxVideos">Số SP xuất (0 = Max)</label>
+            <input type="number" id="agMaxVideos" min="0" value="0" placeholder="0 = Max" style="width:130px;" title="Để 0 hoặc để trống để xuất TỐI ĐA không giới hạn toàn bộ sản phẩm đạt chuẩn" />
+          </div>
+          <div class="field">
+            <label for="agEngineMode">Động cơ Shopee</label>
+            <select id="agEngineMode" style="min-width:170px;">
+              <option value="auto" selected>Tự động nhanh nhất</option>
+              <option value="openapi">Shopee Open API</option>
+              <option value="partner_api">Viet69 Partner API</option>
+              <option value="affiliate_cookie">Cookie Affiliate SG</option>
+            </select>
+          </div>
+          <div class="field grow" style="min-width:220px;">
+            <label for="agOutputDir">Thư mục xuất file <code>.xlsx</code></label>
+            <input type="text" id="agOutputDir" class="mono" value="d:\shopee-video-pipeline\data" />
+          </div>
+        </div>
+
+        <!-- SELECTABLE CHIPS BAR (Styleguide Chips: Image Mode + Speed Mode + Cache) -->
+        <div class="ui-chips-toolbar">
+          <div class="ui-chip-section">
+            <span class="ui-chip-label">Chế độ cột <code>images</code></span>
+            <div class="ui-chip-group" id="agImageModeChips" role="radiogroup" aria-label="Chế độ cột ảnh">
+              <button type="button" class="ui-chip active" data-img-mode="first">first · Ảnh đầu</button>
+              <button type="button" class="ui-chip" data-img-mode="comma">comma · Dấu phẩy</button>
+              <button type="button" class="ui-chip" data-img-mode="newline">newline · Xuống dòng</button>
+            </div>
+            <select id="agImagesMode" class="hidden" aria-hidden="true">
+              <option value="first" selected>Ảnh đầu (chuẩn mẫu)</option>
+              <option value="comma">Nhiều ảnh (dấu phẩy)</option>
+              <option value="newline">Nhiều ảnh (xuống dòng)</option>
+            </select>
+          </div>
+
+          <div class="ui-chip-section">
+            <span class="ui-chip-label">Chế độ tốc độ</span>
+            <div class="ui-chip-group" id="agSpeedModeChips" role="radiogroup" aria-label="Chế độ tốc độ">
+              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 6×8 lô + Cookie</button>
+              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 8×10 lô</button>
+              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 4×5 lô</button>
+            </div>
+            <select id="agSpeedPreset" class="hidden" aria-hidden="true">
+              <option value="turbo" selected>Turbo (24 luồng + Gối đầu)</option>
+              <option value="max">Siêu tốc Max (36 luồng)</option>
+              <option value="safe">An toàn (12 luồng)</option>
+            </select>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap;">
+            <label class="checkbox-line" title="Lấy ảnh &amp; mô tả cũ đã lưu trong máy trong 0.001s không cần gọi lại API">
+              <input type="checkbox" id="agUseCacheChk" checked />
+              <span><span class="emj emj-zap" aria-hidden="true">⚡</span> Cache ảnh</span>
+            </label>
+            <label class="checkbox-line" title="Tự động xoá hashtag spam, link ngoài, điều khoản vận chuyển để cột description sạch chuẩn cho Tool Edit Video AI">
+              <input type="checkbox" id="agCleanDescChk" checked />
+              <span><span class="emj emj-sparkle" aria-hidden="true">✨</span> Dọn rác mô tả Video AI</span>
+            </label>
+            <button type="button" id="btnToggleBlacklistDrawer" class="ui-chip">
+              <span class="emj emj-shield" aria-hidden="true">🛡️</span> Từ cấm / Brand
+              <span id="agBlacklistChipCount" class="badge badge-gray hidden" style="margin-left:4px;height:18px;">0</span>
+            </button>
+            <button type="button" id="btnToggleBatchDrawer" class="ui-chip">
+              <span class="emj emj-ring" id="agSchedClockEmj" aria-hidden="true">⏰</span> Hàng đợi nhiều ngách &amp; Hẹn giờ
+              <span id="agSchedChipDot" class="badge badge-green hidden" style="margin-left:4px;height:18px;">ON</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- COLLAPSIBLE SMART DRAWER: BRAND & KEYWORD BLACKLIST -->
+        <div id="agBlacklistDrawer" class="ag-batch-drawer hidden">
+          <div class="field-label-row" style="margin-bottom:6px;">
+            <div>
+              <strong style="font-size:13px;">Bộ Lọc Từ Cấm &amp; Brand Bản Quyền (Tránh Gậy Video)</strong>
+              <p class="muted" style="margin-top:2px;">Tự động loại bỏ SP chứa các thương hiệu lớn hoặc từ nhạy cảm ở Bước 3 và ngay trên bảng kết quả (cách nhau bằng dấu phẩy hoặc xuống dòng).</p>
+            </div>
+            <span id="agBlacklistTotalBadge" class="badge badge-gray">0 từ cấm</span>
+          </div>
+          <textarea id="agBlacklistInput" rows="3" class="mono-input" placeholder="VD: apple, iphone, samsung, nike, adidas, lego, disney, razer, logitech, vape, replica..."></textarea>
+          <div class="btn-group" style="margin-top:10px;">
+            <button type="button" class="btn btn-ghost btn-xs ag-bl-pack-btn" data-pack="apple, iphone, ipad, macbook, airpods, samsung, sony, nintendo, playstation, dyson, gopro, bose, jbl, canon, nikon, dji, logitech, razer, corsair, asus, rog, hp, dell, lenovo, huawei, xiaomi, garmin">+ Brand Công nghệ</button>
+            <button type="button" class="btn btn-ghost btn-xs ag-bl-pack-btn" data-pack="nike, adidas, puma, new balance, converse, vans, gucci, louis vuitton, chanel, dior, prada, hermes, rolex, omega, coach, michael kors, lululemon, uniqlo, zara">+ Thời trang &amp; Luxury</button>
+            <button type="button" class="btn btn-ghost btn-xs ag-bl-pack-btn" data-pack="lego, disney, marvel, pokemon, pikachu, sanrio, hello kitty, barbie, bandai, gundam, pop mart, labubu, crybaby, naruto, one piece, harry potter">+ Hoạt hình / IP Bản quyền</button>
+            <button type="button" class="btn btn-ghost btn-xs ag-bl-pack-btn" data-pack="medical, prescription, medicine, vape, cigarette, tobacco, alcohol, knife, weapon, adult, lingerie, replica, fake">+ Hàng nhạy cảm</button>
+            <button type="button" id="btnClearBlacklist" class="btn btn-ghost btn-xs">Xoá trắng</button>
+            <button type="button" id="btnSaveBlacklist" class="btn btn-primary btn-sm" style="margin-left:auto;">Lưu từ cấm</button>
+          </div>
+          <div id="agBlacklistMatchHint" class="status-msg muted" style="margin-top:6px;">Chưa có từ cấm nào.</div>
+        </div>
+
+        <!-- COLLAPSIBLE SMART DRAWER: MULTI-NICHE QUEUE & DAILY AUTO-SCHEDULE -->
+        <div id="agBatchScheduleDrawer" class="ag-batch-drawer hidden">
+          <div class="grid-2" style="gap:18px;">
+            <div>
+              <div class="field-label-row" style="margin-bottom:6px;">
+                <strong style="font-size:13px;">Hàng đợi chạy nhiều ngách liên tiếp</strong>
+                <span id="agQueueCountBadge" class="badge badge-blue">0 ngách</span>
+              </div>
+              <p class="muted" style="margin-bottom:8px;">Mỗi dòng 1 ngách — AI tự chạy nối đuôi, chống trùng xuyên suốt và xuất riêng từng ngách + 1 file tổng hợp.</p>
+              <textarea id="agQueueNichesInput" rows="4" placeholder="smart kitchen gadgets&#10;mechanical keyboard accessories&#10;automatic pet feeder&#10;desk organizer minimalist"></textarea>
+              <div class="btn-group" style="margin-top:8px;">
+                <button type="button" class="btn btn-ghost btn-xs ag-niche-preset-btn" data-niches="smart kitchen gadgets&#10;under sink kitchen organizer&#10;air fryer accessories">Gợi ý Gia dụng SG</button>
+                <button type="button" class="btn btn-ghost btn-xs ag-niche-preset-btn" data-niches="mechanical keyboard accessories&#10;ergonomic desk setup&#10;magnetic phone stand">Gợi ý Công nghệ</button>
+                <button type="button" class="btn btn-ghost btn-xs ag-niche-preset-btn" data-niches="automatic pet feeder&#10;cat grooming brush&#10;skincare fridge organizer">Gợi ý Thú cưng &amp; Làm đẹp</button>
+                <button type="button" id="btnAgentStartQueue" class="btn btn-primary btn-sm" style="margin-left:auto;">Chạy hàng đợi ngay</button>
+              </div>
+            </div>
+
+            <div style="border-left:1px solid var(--border-subtle);padding-left:18px;">
+              <div class="field-label-row" style="margin-bottom:6px;">
+                <strong style="font-size:13px;">Hẹn giờ tự cào mỗi ngày (Auto-Schedule)</strong>
+                <span id="agSchedStateBadge" class="badge badge-gray">Đang tắt</span>
+              </div>
+              <p class="muted" style="margin-bottom:10px;">Tới giờ hẹn, tool tự bật ngầm Muse2API và chạy toàn bộ danh sách ngách bên trái để chờ sẵn file Excel mới.</p>
+              <div class="filter-row" style="align-items:flex-end;gap:12px;margin-bottom:10px;">
+                <label class="checkbox-line" style="margin-bottom:8px;">
+                  <input type="checkbox" id="agSchedEnabled" />
+                  <span><strong>Bật tự động chạy hằng ngày</strong></span>
+                </label>
+                <div class="field">
+                  <label for="agSchedTime">Giờ chạy (24h)</label>
+                  <input type="time" id="agSchedTime" value="06:30" style="width:124px;" />
+                </div>
+                <button type="button" id="btnSaveAgentSchedule" class="btn btn-primary btn-sm" style="margin-bottom:2px;">Lưu lịch hẹn</button>
+              </div>
+              <div id="agSchedStatusText" class="status-msg muted">Chưa bật lịch tự chạy.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CARD 2: 5-STEP STATUS CHIPS & PROGRESS -->
+      <div class="card ui-card-spacious" style="margin-bottom:20px;">
+        <div class="card-head" style="margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <strong id="agSummaryText" style="font-size:14.5px;">Sẵn sàng chạy quy trình tự động 5 bước.</strong>
+            <span id="agSpeedBadge" class="badge badge-blue hidden">0 SP/phút</span>
+          </div>
+          <div class="btn-group">
+            <span id="agOutputFileBadge" class="badge badge-gray">Chưa xuất file</span>
+            <button type="button" id="btnJumpToLogsTab" class="ui-text-link">Xem nhật ký chi tiết →</button>
+          </div>
+        </div>
+
+        <div id="agStepsGrid" class="ag-stepper-grid"></div>
+        <div class="ag-progress-track" style="margin-top:14px;">
+          <div id="agProgressFill" class="ag-progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- CARD 3: EXPORTED VIDEO-READY PRODUCTS TABLE -->
+      <div class="card ui-card-spacious">
+        <div class="card-head" style="margin-bottom:14px;gap:12px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h3 style="font-size:15px;">Danh Sách Sản Phẩm Đã Xuất Cho Tool Video AI</h3>
+            <span id="agResultCount" class="badge badge-green">0 sản phẩm</span>
+          </div>
+          <div class="search-input-wrap" style="width:270px;">
+            <svg class="search-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="agSearchInput" placeholder="Tìm nhanh tên SP, Item ID..." style="width:100%;" />
+          </div>
+        </div>
+
+        <!-- SMART VIDEO-WIN FILTER & EXCEL BATCH SPLIT BAR -->
+        <div class="ag-table-filter-bar" style="margin-bottom:14px;">
+          <div class="ui-chip-group" id="agResultPresetChips">
+            <button type="button" class="ui-chip active" data-res-preset="all">Tất cả</button>
+            <button type="button" class="ui-chip" data-res-preset="video_win"><span class="emj emj-flame" aria-hidden="true">🔥</span> Dễ nổ đơn (S$15–S$90)</button>
+            <button type="button" class="ui-chip" data-res-preset="high_comm"><span class="emj emj-coin" aria-hidden="true">💰</span> HH khủng (≥ S$5)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;">
+            <input type="number" id="agFilterMinPrice" placeholder="Giá từ S$" min="0" step="1" style="width:94px;min-height:32px;padding:4px 8px;font-size:12px;" />
+            <input type="number" id="agFilterMaxPrice" placeholder="Giá đến S$" min="0" step="1" style="width:98px;min-height:32px;padding:4px 8px;font-size:12px;" />
+            <input type="number" id="agFilterMinImg" placeholder="Ảnh ≥" min="0" step="1" style="width:74px;min-height:32px;padding:4px 8px;font-size:12px;" />
+            <select id="agSortBySelect" style="min-height:32px;padding:4px 8px;font-size:12px;">
+              <option value="video_score" selected>Sắp xếp: Điểm Video cao nhất</option>
+              <option value="commission_money">Sắp xếp: Hoa hồng cao nhất</option>
+              <option value="price_asc">Sắp xếp: Giá thấp → cao</option>
+            </select>
+            <select id="agSplitBatchSize" style="min-height:32px;padding:4px 8px;font-size:12px;" title="Tách thành nhiều file nhỏ chuẩn flow-video-mau.xlsx để nạp vào Tool Edit Video AI không bị nặng">
+              <option value="0" selected>Xuất 1 file (.xlsx)</option>
+              <option value="50">Chia lô 50 SP/file</option>
+              <option value="100">Chia lô 100 SP/file</option>
+            </select>
+            <button type="button" id="btnAgExportFiltered" class="btn btn-primary btn-sm">Xuất Excel đã lọc</button>
+          </div>
+        </div>
+        <div id="agExportFilteredMsg" class="status-msg hidden" style="margin-bottom:10px;"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Sản phẩm (shopee.sg)</th>
+                <th>Điểm Video</th>
+                <th>Item / Shop ID</th>
+                <th>Giá (S$)</th>
+                <th>Hoa Hồng (SGD / USD)</th>
+                <th>Ảnh &amp; Mô tả</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="agResultsTbody">
+              <tr><td colspan="8" style="text-align:center;color:var(--muted);padding:28px;">Nhập ngách ở trên và bấm <strong>Chạy AI Agent 5 Bước</strong> để tự động xuất file <code>flow-video-mau.xlsx</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pagination" style="margin-top:14px;">
+          <span id="agPageCountLabel" class="prod-sub">0 sản phẩm</span>
+          <div class="btn-group">
+            <button type="button" id="agPrevPageBtn" class="btn btn-ghost btn-sm" disabled>← Trước</button>
+            <span id="agPageInfo" class="prod-sub">Trang 1 / 1</span>
+            <button type="button" id="agNextPageBtn" class="btn btn-ghost btn-sm" disabled>Sau →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- TAB 2: CÀI ĐẶT & API (PARTNER API, OPEN API, COOKIE POOL, MUSE API)  -->
+    <!-- ==================================================================== -->
+    <section id="tab-api-settings" class="tab-pane">
+      <div id="apiSettingsAlert" class="ui-alert ui-alert-info" role="status" style="margin-bottom:20px;">
+        <span id="apiSettingsAlertIcon" class="ui-alert-icon" aria-hidden="true">i</span>
+        <span id="apiSettingsAlertText" class="ui-alert-text">Cấu hình API nguồn, Bể Cookie | Proxy Shopee SG và kết nối Muse2API.</span>
+      </div>
+
+      <div id="resConfigBody">
+        <div class="grid-2" style="gap:20px;margin-bottom:20px;">
+          <!-- LEFT CARD: VIET69 PARTNER API + SHOPEE OPEN API -->
+          <div class="card ui-card-spacious" style="display:flex;flex-direction:column;gap:20px;">
+            <div>
+              <div class="field-label-row" style="margin-bottom:4px;">
+                <h3>Nguồn A — Viet69 Partner API (<code>v69_ptn_...</code>)</h3>
+                <span id="ptnQuotaBadge" class="badge badge-gray">Chưa kết nối</span>
+              </div>
+              <p class="muted">Gọi thẳng <code>/api/partner/search-products</code> &amp; <code>/api/partner/check-commission</code> (thị trường <code>country: "sg"</code>).</p>
+              <div class="form-stack" style="margin-top:12px;">
+                <div class="field">
+                  <label for="ptnApiKey">Partner API Key (X-API-Key)</label>
+                  <input type="text" id="ptnApiKey" placeholder="Dán mã v69_ptn_... vào đây" class="mono" />
+                </div>
+                <div class="btn-group">
+                  <button id="btnSaveTestPartnerApi" class="btn btn-primary btn-sm">Lưu &amp; Kiểm Tra Key</button>
+                  <button id="btnCheckPartnerQuota" class="btn btn-ghost btn-sm">Kiểm Tra Hạn Mức (/me)</button>
+                  <button id="btnClearPartnerApi" class="btn btn-ghost btn-sm">Xoá Key</button>
+                </div>
+                <div id="ptnStatusMsg" class="status-msg"></div>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border-subtle);padding-top:18px;">
+              <div class="field-label-row" style="margin-bottom:4px;">
+                <h3>Shopee Affiliate Open API (App ID + Secret)</h3>
+                <span class="badge badge-green">Nhanh nhất · Không cần Cookie</span>
+              </div>
+              <p class="muted">Gọi thẳng GraphQL chính chủ <code>open-api.affiliate.shopee.sg</code> (~0.4s/50 SP, chạy 6–8 luồng từ khóa song song).</p>
+              <div class="form-stack" style="margin-top:12px;">
+                <div class="grid-2-tight">
+                  <div class="field">
+                    <label for="oaAppId">App ID</label>
+                    <input type="text" id="oaAppId" placeholder="VD: 1530928172" class="mono" />
+                  </div>
+                  <div class="field">
+                    <label for="oaSecret">App Secret</label>
+                    <input type="password" id="oaSecret" placeholder="Dán Secret vào đây" class="mono" />
+                  </div>
+                </div>
+                <div class="btn-group">
+                  <button id="btnSaveTestOpenApi" class="btn btn-primary btn-sm">Lưu &amp; Kiểm Tra Open API</button>
+                  <button id="btnClearOpenApi" class="btn btn-ghost btn-sm">Xoá Key</button>
+                </div>
+                <div id="oaStatusMsg" class="status-msg"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT CARD: COOKIE | PROXY POOLS -->
+          <div class="card ui-card-spacious">
+            <div class="field-label-row" style="margin-bottom:4px;">
+              <h3>Nguồn B — Bể Cookie | Proxy Shopee SG</h3>
+              <div class="btn-group">
+                <span id="sfPoolCounter" class="badge badge-blue">Cào: 0</span>
+                <span id="affPoolCounter" class="badge badge-gray">HH riêng: 0</span>
+              </div>
+            </div>
+            <p class="muted">Mỗi dòng 1 nick dạng <code>cookie | ip:port:user:pass</code> (hoặc chỉ <code>cookie</code>). <strong>Thêm 5–10 dòng tự động mở 5–10 luồng song song.</strong></p>
+            <div id="sfSpeedHintBadge" class="badge badge-blue" style="margin-top:10px;display:inline-flex;">Tự động chia riêng Cookie cho từng luồng song song</div>
+            <div class="form-stack" style="margin-top:14px;">
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="sfPoolInput">1. <code>cookies</code> — Cookie Shopee SG đi cào SP</label>
+                  <button type="button" id="btnImportCookieTxt" class="btn btn-ghost btn-xs">Nạp file .txt</button>
+                  <input type="file" id="cookieTxtFileInput" accept=".txt,.csv" class="hidden" />
+                </div>
+                <textarea id="sfPoolInput" class="mono-input" rows="4" placeholder="csrftoken=xxx; SPC_U=123456; SPC_ST=yyy | host:port:user:pass"></textarea>
+              </div>
+              <div class="field">
+                <label for="affPoolInput">2. <code>commissionCookies</code> — Cookie Affiliate SG riêng (Tuỳ chọn)</label>
+                <textarea id="affPoolInput" class="mono-input" rows="3" placeholder="Để trống nếu dùng chung Cookie ô 1..."></textarea>
+              </div>
+              <div class="btn-group">
+                <button id="btnSaveAffPool" class="btn btn-primary btn-sm">Lưu Bể Cookie</button>
+                <button id="btnCheckLiveAffCookie" class="btn btn-ghost btn-sm">Check Live Cookie Affiliate</button>
+                <button id="btnDedupAffPool" class="btn btn-ghost btn-sm">Lọc trùng</button>
+                <button id="btnClearAffPool" class="btn btn-ghost btn-sm">Xoá</button>
+              </div>
+              <div id="affPoolStatusMsg" class="status-msg"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MUSE2API CONFIG CARD -->
+        <div class="card ui-card-spacious">
+          <div class="field-label-row" style="margin-bottom:14px;">
+            <div>
+              <h3>Nguồn C — Cài Đặt Muse API (Bước 1 tìm từ khóa)</h3>
+              <p class="muted">Dùng dịch vụ Muse2API tương thích OpenAI (<code>/v1/chat/completions</code>).</p>
+            </div>
+            <span id="museApiBadge" class="badge badge-gray">Chưa kiểm tra</span>
+          </div>
+          <div class="filter-row" style="align-items:flex-end;gap:14px;">
+            <div class="field grow">
+              <label for="museApiBaseUrl">Muse2API Base URL</label>
+              <input type="text" id="museApiBaseUrl" class="mono" value="http://127.0.0.1:18610" placeholder="http://127.0.0.1:18610" />
+            </div>
+            <div class="field grow">
+              <label for="museApiKey">API Key (MUSE2API_KEY)</label>
+              <input type="password" id="museApiKey" class="mono" placeholder="m2a_..." />
+            </div>
+            <div class="field">
+              <label for="museApiModel">Model</label>
+              <input type="text" id="museApiModel" class="mono" value="muse-spark" placeholder="muse-spark" style="width:150px;" />
+            </div>
+            <div class="btn-group" style="align-items:center;margin-bottom:2px;">
+              <button type="button" id="btnSaveTestMuseApi" class="btn btn-primary btn-sm">Lưu &amp; Kiểm Tra</button>
+              <label class="checkbox-line" style="font-size:12px;">
+                <input type="checkbox" id="chkShowMuseApiKey" />
+                <span>Hiện key</span>
+              </label>
+            </div>
+          </div>
+          <div id="museApiStatusMsg" class="status-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- TAB 3: LỊCH SỬ / LOG CHI TIẾT (SEARCH + FILTER CHIPS + CONSOLE)      -->
+    <!-- ==================================================================== -->
+    <section id="tab-agent-logs" class="tab-pane">
+      <div class="card ui-card-spacious">
+        <div class="card-head" style="margin-bottom:16px;gap:12px;">
+          <div>
+            <h2 class="ui-h2">Lịch Sử &amp; Nhật Ký Chạy Pipeline</h2>
+            <p class="muted">Theo dõi chi tiết từng bước, lọc theo trạng thái cảnh báo hoặc lỗi.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btnLogsDownloadXlsx" class="btn btn-primary btn-sm hidden">Tải file Excel mới nhất</button>
+            <button type="button" id="btnLogsOpenOutDir" class="btn btn-ghost btn-sm">Mở thư mục xuất</button>
+          </div>
+        </div>
+
+        <div class="ui-chips-toolbar" style="margin-bottom:14px;">
+          <div class="search-input-wrap" style="flex:1;min-width:220px;">
+            <svg class="search-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="agLogSearchInput" placeholder="Tìm kiếm trong nhật ký..." style="width:100%;" />
+          </div>
+          <div class="ui-chip-group" id="agLogFilterChips">
+            <button type="button" class="ui-chip active" data-log-level="all">Tất cả</button>
+            <button type="button" class="ui-chip" data-log-level="ok">Thành công</button>
+            <button type="button" class="ui-chip" data-log-level="warn">Cảnh báo</button>
+            <button type="button" class="ui-chip" data-log-level="err">Lỗi</button>
+          </div>
+        </div>
+
+        <div id="agLogsBox" class="log-box ui-log-console"></div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <section id="tab-muse-autologin" class="tab-pane">
+      <div class="card al-panel">
+        <div class="al-header" id="alToggleHeader">
+          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
+            <span id="alChev" class="al-chev">▼</span>
+            <h3 style="margin:0;">Tự đăng nhập Muse (Kho Nick Làm Dự Án Khác)</h3>
+            <span id="alCountBadge" class="badge badge-blue">0 đã chọn / 0 nick</span>
+            <span class="badge badge-orange" title="Toàn bộ hồ sơ & Cookie đăng nhập tại mục này được lưu tách biệt hoàn toàn, không trộn vào tài khoản Chat Bot Shopee SG">Kho riêng · Tách biệt 100% với Chat Bot</span>
+          </div>
+          <div class="btn-group" onclick="event.stopPropagation();">
+            <button type="button" id="btnToggleAlPaste" class="btn btn-ghost btn-xs">+ Dán dòng nhanh</button>
+            <a href="/api/muse/autologin/export.xlsx" class="btn btn-ghost btn-xs" style="text-decoration:none;" title="Tải toàn bộ bảng kèm Cookie Muse đã thu về file Excel .xlsx">Xuất Excel (kèm Cookie)</a>
+          </div>
+        </div>
+
+        <div id="alBody" class="al-body">
+          <p class="al-desc">
+            Nhập file Excel gồm tên tài khoản Muse và mail đăng nhập. Dòng nào có <strong>COOKIE</strong> thì vào thẳng: tool bơm cookie vào hồ sơ rồi mở trang Muse, không gõ mail và không cần link lấy mã. Dòng không có cookie thì đi đường cũ: gõ mail, đọc mã 6 chữ số từ hộp thư rồi gõ vào. Cách nào xong tool cũng thu cookie Muse luôn. Mỗi dòng là một hồ sơ; trùng tên thì sửa hồ sơ đã có chứ không tạo thêm.
+          </p>
+
+          <div class="al-warn-box">
+            Mặc định 1 luồng: chạy lần lượt từng nick, đúng thứ tự trong bảng. Tăng số luồng thì nhanh hơn nhưng nhiều nick xong cùng lúc nên khó dò theo bảng, và càng nhiều luồng từ một IP thì Meta càng dễ chặn cả lô — nick mất thì không lấy lại được. Đừng rút ngắn quãng nghỉ. Gặp màn đòi xác minh là tool dừng cả lượt để bạn xử lý tay. Nick nào không vào được thì hồ sơ của nó vẫn được giữ lại ở danh sách Hồ sơ để bạn đăng nhập tay — hồ sơ do tool tạo thì tool tắt sẵn, hồ sơ bạn đã có từ trước thì tool không đụng vào công tắc. Xem câu tổng kết cuối lượt.
+          </div>
+
+          <!-- ACTION & PARAMETER BAR -->
+          <div class="al-toolbar">
+            <div class="al-actions-left">
+              <button type="button" id="btnAlRunSelected" class="btn al-btn-run">▶ Chạy đã chọn</button>
+              <button type="button" id="btnAlStopRun" class="btn btn-danger btn-sm hidden">⏹ Dừng lượt</button>
+              <span class="al-divider"></span>
+              <button type="button" id="btnAlImportExcel" class="btn al-btn-excel">Nhập từ Excel...</button>
+              <input type="file" id="alExcelFileInput" accept=".xlsx,.csv,.tsv,.txt" class="hidden" />
+              <a href="/api/muse/autologin/template.xlsx" class="btn btn-ghost btn-sm" style="text-decoration:none;">Tải file mẫu</a>
+              <span class="al-divider"></span>
+              <button type="button" id="btnAlRemoveRows" class="btn al-btn-remove">Bỏ khỏi bảng</button>
+            </div>
+
+            <div class="al-params-right">
+              <div class="al-param-item">
+                <label for="alMuseUrl">URL Muse</label>
+                <input type="text" id="alMuseUrl" value="https://muse.ai/" style="width:142px;" />
+              </div>
+              <div class="al-param-item">
+                <label for="alConcurrency">Số luồng</label>
+                <input type="number" id="alConcurrency" value="1" min="1" max="5" style="width:56px;text-align:center;" />
+              </div>
+              <div class="al-param-item">
+                <label for="alDelaySec">Nghỉ giữa các nick</label>
+                <div class="al-unit-wrap">
+                  <input type="number" id="alDelaySec" value="25" min="0" max="600" style="width:62px;text-align:center;" />
+                  <span>giây</span>
+                </div>
+              </div>
+              <label class="checkbox-line al-verify-chk">
+                <input type="checkbox" id="alSolveVerify" />
+                <span>Tôi giải màn xác minh</span>
+              </label>
+              <div class="al-param-item">
+                <label for="alWaitMin">Chờ tôi</label>
+                <div class="al-unit-wrap">
+                  <input type="number" id="alWaitMin" value="15" min="1" max="60" style="width:58px;text-align:center;" />
+                  <span>phút</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- QUICK PASTE BOX (OPTIONAL) -->
+          <div id="alQuickPasteBox" class="al-paste-box hidden">
+            <label style="font-size:12px;font-weight:600;">Dán danh sách tài khoản (mỗi dòng 1 nick: <code>mail | link</code>, hoặc <code>mail|mật khẩu||http://mail.monteam.net:8025</code>, hoặc copy từ các cột Excel):</label>
+            <textarea id="alQuickPasteInput" class="mono-input" rows="3" placeholder="user01@mailto.plus&#10;user02@monteam.net|MatKhau||http://mail.monteam.net:8025&#10;Nick03	acc03@domain.site | https://generator.email/domain.site/acc03"></textarea>
+            <div class="btn-group" style="margin-top:6px;">
+              <button type="button" id="btnAlConfirmPaste" class="btn btn-primary btn-xs">Nạp vào bảng</button>
+              <button type="button" id="btnAlClosePaste" class="btn btn-ghost btn-xs">Đóng</button>
+            </div>
+          </div>
+
+          <!-- LIVE BATCH SUMMARY & PROGRESS -->
+          <div id="alProgressBox" class="al-progress-box hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <strong id="alProgressTitle">Đang chạy Tự đăng nhập Muse...</strong>
+              <span id="alProgressStats" class="badge badge-blue">0/0</span>
+            </div>
+            <div id="alSummaryBanner" class="al-summary-banner hidden"></div>
+            <div id="alLiveLog" class="log-box" style="max-height:115px;margin-top:6px;"></div>
+          </div>
+
+          <div class="al-footnote">
+            <p>File Excel cần dòng 1 là tiêu đề, với ô <strong>"Mail đăng nhập"</strong>. Hai cột nữa nhận thêm: <strong>Tên tài khoản</strong>, <strong>Hộp thư lấy mã / Link lấy mã</strong> (và cột <strong>Mật khẩu</strong>, <strong>COOKIE</strong> tuỳ chọn). Dán cả cụm vào MỘT ô cũng được: <code>"mail | link"</code>, hoặc cả cụm 4 phần <code>"mail|mật khẩu||link máy chủ mail"</code> — phần thứ 3 là 2FA, để trống nên có hai dấu <code>|</code> liền nhau. Đọc được hộp thư <code>generator.email</code>, <code>tuan09.site</code>, <code>tempmail.plus</code> (mail <code>@mailto.plus</code>, <code>@fexpost.com</code>, <code>@fexbox.org</code>, <code>@mailbox.in.ua</code>, <code>@rover.info</code>, <code>@fextemp.com</code>, <code>@any.pink</code>, <code>@merepost.com</code>), và máy chủ mail dạng monteam (<code>http://mail.monteam.net:8025</code>). Máy chủ monteam chỉ trả mã cho đúng địa chỉ mail đang hỏi, nên trong cụm phải có mail đăng nhập — dán link máy chủ không thôi thì không ra mã.</p>
+            <p>Bật <strong>"Tôi giải màn xác minh"</strong> khi bạn ngồi cạnh máy: tool VẪN tự đọc hộp thư và tự gõ mã như thường, bạn chỉ phụ trách đúng màn xác minh của Meta trên cửa sổ Chrome đang mở (kèm sẵn tab hộp thư bên cạnh để bạn nhìn mã bằng mắt). Giải xong bạn KHÔNG phải chuyển về tab Muse — tool tự kéo tab đó lên trước khi gõ. Ô "Chờ tôi" là thời gian tool chịu chờ mỗi lần (nhiều nhất 3 lần/nick).</p>
+          </div>
+
+          <!-- ALWAYS-VISIBLE BATCH ACCOUNTS TABLE (EXACT COLUMNS: STT | TÊN TÀI KHOẢN | MAIL ĐĂNG NHẬP | MẬT KHẨU | HỘP THƯ LẤY MÃ | TRẠNG THÁI) -->
+          <div class="al-table-section">
+            <div class="al-status-summary-bar">
+              <div class="al-status-kpis">
+                <span id="alKpiTotal" class="badge badge-gray">Trong bảng: 0 nick</span>
+                <span id="alKpiLoggedIn" class="badge badge-green">✓ Đã đăng nhập được: 0 nick</span>
+                <span id="alKpiPending" class="badge badge-blue">⏳ Chờ chạy: 0</span>
+                <span id="alKpiFailed" class="badge badge-red">✕ Lỗi / Chờ tay: 0</span>
+              </div>
+              <div class="al-status-filters" id="alStatusFilters">
+                <button type="button" class="al-sfilter active" data-al-filter="all">Tất cả</button>
+                <button type="button" class="al-sfilter" data-al-filter="logged_in">✓ Đã đăng nhập</button>
+                <button type="button" class="al-sfilter" data-al-filter="pending">Chưa đăng nhập / Lỗi</button>
+              </div>
+            </div>
+
+            <div id="alTableContainer" class="table-wrap al-batch-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:36px;"><input type="checkbox" id="alSelectAllChk" /></th>
+                    <th style="width:52px;">STT</th>
+                    <th>TÊN TÀI KHOẢN</th>
+                    <th>MAIL ĐĂNG NHẬP</th>
+                    <th>MẬT KHẨU</th>
+                    <th>HỘP THƯ LẤY MÃ</th>
+                    <th>TRẠNG THÁI</th>
+                  </tr>
+                </thead>
+                <tbody id="alRowsTbody">
+                  <tr>
+                    <td colspan="7" class="al-empty-cell">Bảng đang trống. Bấm "Nhập từ Excel..." để nạp danh sách tài khoản Muse.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- LOGGED-IN MUSE PROFILES STATUS STRIP AT BOTTOM (ISOLATED PROJECT POOL) -->
+            <div class="al-loggedin-box">
+              <div class="al-loggedin-head">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong>● Hồ Sơ Muse Đã Đăng Nhập Được (Kho Dự Án Khác)</strong>
+                  <span id="alSavedAccBadge" class="badge badge-green">0 đã đăng nhập</span>
+                </div>
+                <span class="prod-sub">Hồ sơ Chrome <code>MUSE-PROJ-*</code> độc lập · Không ảnh hưởng tới tài khoản Chat Bot Shopee SG</span>
+              </div>
+              <div id="alLoggedInList" class="al-loggedin-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- TAB 3: DIRECT GOOGLE SHEETS BATCH SYNC                               -->
+
+
+    <!-- ==================================================================== -->
+    <!-- TAB 4: ĐA CHROME DỰ PHÒNG & PING PROXY                               -->
+    <!-- ==================================================================== -->
+    <section id="tab-chrome" class="tab-pane">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Khởi Tạo Dàn Chrome Dự Phòng Trên Máy</h3>
+          <p class="muted">Chỉ cần bật khi muốn lấy Cookie mới, giải CAPTCHA, hoặc lướt trình duyệt thật kèm Extension.</p>
+          <div class="form-stack" style="margin-top:10px;">
+            <div class="grid-2-tight">
+              <div class="field">
+                <label>Số lượng Chrome</label>
+                <input type="number" id="chBatchCount" value="1" min="1" max="10" />
+              </div>
+              <div class="field">
+                <label>Tiền tố ID</label>
+                <input type="text" id="chPrefix" value="CHROME-SG" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Proxy (tuỳ chọn, mỗi dòng 1 proxy)</label>
+              <textarea id="chProxies" class="mono-input" rows="2" placeholder="ip:port:user:pass"></textarea>
+            </div>
+            <label class="checkbox-line">
+              <input type="checkbox" id="chHeadless" checked />
+              <span>Chạy ngầm (Headless)</span>
+            </label>
+            <button id="btnSpawnChromeBatch" class="btn btn-primary">Khởi Tạo &amp; Bật Chrome</button>
+            <div id="chromeMsg" class="status-msg"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Kiểm Tra (Ping) Proxy Hàng Loạt</h3>
+          <p class="muted">Hỗ trợ tự chuẩn hoá <code>ip:port:user:pass</code>, <code>http://...</code></p>
+          <div class="form-stack" style="margin-top:10px;">
+            <textarea id="pingProxyInput" class="mono-input" rows="3" placeholder="103.12.34.56:8080:user:pass"></textarea>
+            <button id="btnPingProxies" class="btn btn-ghost">Kiểm Tra Proxy Ngay</button>
+            <div id="pingProxyResult" class="log-box hidden"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px;">
+        <div class="card-head" style="margin-bottom:8px;">
+          <h3>Danh Sách Chrome &amp; Worker</h3>
+          <span id="chromeBinLabel" class="prod-sub"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Chrome ID</th><th>Trạng thái</th><th>Chế độ</th><th>Proxy</th><th>Worker</th><th>Thao tác</th></tr>
+            </thead>
+            <tbody id="chromeTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <!-- ==================================================================== -->
+    <!-- TAB: AI AGENT TỰ ĐỘNG 5 BƯỚC (MUSE -> SHOPEE -> >1 USD -> ẢNH -> EXCEL VIDEO) -->
+
+  </main>
+
+  <!-- GENERIC MODAL -->
+  <div id="snapModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="snapModalTitle">Chi tiết</h3>
+        <button id="closeSnapModal" class="btn btn-ghost btn-sm">Đóng</button>
+      </div>
+      <div id="snapModalBody"></div>
+    </div>
+  </div>
+
+  <script src="/wallpaper-scenes.js"></script>
+  <script src="/ascii-theme-engine.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

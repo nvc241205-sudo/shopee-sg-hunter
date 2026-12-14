@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shopee-intel-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shopee}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shopee_secret_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-shopee_intel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shopee} -d ${POSTGRES_DB:-shopee_intel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: shopee-intel-server
+    shm_size: '2gb'
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      PORT: 8787
+      TEAM_API_KEY: ${TEAM_API_KEY:-}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shopee}:${POSTGRES_PASSWORD:-shopee_secret_change_me}@postgres:5432/${POSTGRES_DB:-shopee_intel}
+      WEBHOOK_CONCURRENCY: 3
+    volumes:
+      - appdata:/data
+
+volumes:
+  pgdata:
+  appdata:
