@@ -483,19 +483,23 @@
           </div>
         </div>
 
-        <!-- MUSE2API CONFIG CARD -->
+        <!-- BUILT-IN MUSE AI + MUSE2API CONFIG CARD -->
         <div class="card ui-card-spacious">
-          <div class="field-label-row" style="margin-bottom:14px;">
+          <div class="field-label-row" style="margin-bottom:14px;gap:10px;flex-wrap:wrap;">
             <div>
-              <h3>Nguồn C — Cài Đặt Muse API (Bước 1 tìm từ khóa)</h3>
-              <p class="muted">Dùng dịch vụ Muse2API tương thích OpenAI (<code>/v1/chat/completions</code>).</p>
+              <h3>Nguồn C — Muse AI Tích Hợp Sẵn (Bước 1 tìm từ khóa)</h3>
+              <p class="muted">Tích hợp trực tiếp máy chủ Muse AI chuẩn OpenAI (<code>http://127.0.0.1:8787/v1/chat/completions</code>) — <strong>không cần cài Muse2API ngoài hay Python</strong>.</p>
             </div>
-            <span id="museApiBadge" class="badge badge-gray">Chưa kiểm tra</span>
+            <div class="btn-group">
+              <span id="museBuiltinBadge" class="badge badge-blue">✨ Muse AI Tích Hợp</span>
+              <span id="museApiBadge" class="badge badge-gray">Chưa kiểm tra</span>
+            </div>
           </div>
+
           <div class="filter-row" style="align-items:flex-end;gap:14px;">
             <div class="field grow">
-              <label for="museApiBaseUrl">Muse2API Base URL</label>
-              <input type="text" id="museApiBaseUrl" class="mono" value="http://127.0.0.1:18610" placeholder="http://127.0.0.1:18610" />
+              <label for="museApiBaseUrl">Muse AI Base URL (Tự gắn sẵn)</label>
+              <input type="text" id="museApiBaseUrl" class="mono" value="http://127.0.0.1:8787" placeholder="http://127.0.0.1:8787" />
             </div>
             <div class="field grow">
               <label for="museApiKey">API Key (MUSE2API_KEY)</label>
@@ -507,6 +511,7 @@
             </div>
             <div class="btn-group" style="align-items:center;margin-bottom:2px;">
               <button type="button" id="btnSaveTestMuseApi" class="btn btn-primary btn-sm">Lưu &amp; Kiểm Tra</button>
+              <button type="button" id="btnMuseBuiltinActivate" class="btn btn-ghost btn-sm" title="Tự điền URL &amp; Key của Muse AI tích hợp sẵn trong App">⚡ Dùng Muse Tích Hợp</button>
               <label class="checkbox-line" style="font-size:12px;">
                 <input type="checkbox" id="chkShowMuseApiKey" />
                 <span>Hiện key</span>
@@ -514,6 +519,31 @@
             </div>
           </div>
           <div id="museApiStatusMsg" class="status-msg"></div>
+
+          <!-- BUILT-IN MUSE.AI COOKIE & 1-CLICK LOGIN + TEAM AUTO-SEED -->
+          <div style="border-top:1px solid var(--border-subtle);margin-top:16px;padding-top:16px;">
+            <div class="field-label-row" style="margin-bottom:8px;gap:10px;flex-wrap:wrap;">
+              <div>
+                <strong style="font-size:13px;">Phiên đăng nhập Muse.ai cho Muse AI Tích Hợp</strong>
+                <p class="muted" style="margin-top:2px;">Đăng nhập 1 lần để App gọi thẳng <strong>Muse Spark thật</strong> (nếu chưa đăng nhập, Bước 1 vẫn tự chạy bộ sinh từ khóa Shopee SG dự phòng).</p>
+              </div>
+              <div class="btn-group">
+                <button type="button" id="btnMuseBuiltinLogin" class="btn btn-primary btn-sm">🔑 Đăng nhập Muse.ai (Tự bắt Cookie)</button>
+                <button type="button" id="btnMuseExportPreset" class="btn btn-ghost btn-sm" title="Lưu cấu hình Muse AI hiện tại vào team-preset.json để đóng gói bản Portable tự đẩy sẵn API cho máy người khác">📦 Lưu Preset cho máy khác</button>
+              </div>
+            </div>
+            <div class="filter-row" style="align-items:flex-end;gap:10px;margin-top:8px;">
+              <div class="field grow">
+                <label for="museBuiltinCookieInput">Hoặc dán trực tiếp Cookie từ <code>muse.ai</code> (Header hoặc JSON)</label>
+                <input type="text" id="museBuiltinCookieInput" class="mono" placeholder="hatch_sess=...; hatch_gw=...; hatch_vml=..." />
+              </div>
+              <div class="btn-group" style="margin-bottom:2px;">
+                <button type="button" id="btnMuseBuiltinSaveCookie" class="btn btn-ghost btn-sm">💾 Lưu Cookie Muse</button>
+                <button type="button" id="btnMuseBuiltinClear" class="btn btn-ghost btn-sm">Xoá</button>
+              </div>
+            </div>
+            <div id="museBuiltinStatusMsg" class="status-msg"></div>
+          </div>
         </div>
       </div>
     </section>

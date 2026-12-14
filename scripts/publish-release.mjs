@@ -10,6 +10,7 @@ const UPDATER_CFG_FILE = path.join(ROOT, 'updater-config.json');
 const PUBLISHER_CRED_FILE = path.join(ROOT, 'data', 'github_publisher.json');
 
 const IGNORE_DIRS = new Set(['data', 'runtime', 'dist', '.git', 'node_modules', '.vscode']);
+const IGNORE_FILES = new Set(['team-preset.json', 'github_publisher.json']);
 const IGNORE_EXTS = new Set(['.db', '.db-shm', '.db-wal', '.sqlite', '.sqlite3', '.log', '.xlsx', '.csv', '.zip', '.old', '.exe']);
 
 function parseArgs(argv) {
@@ -65,7 +66,7 @@ function collectCleanFiles(dir = ROOT, relBase = '') {
       files.push(...collectCleanFiles(full, rel));
     } else {
       const ext = path.extname(entry.name).toLowerCase();
-      if (IGNORE_EXTS.has(ext) || entry.name.startsWith('.env')) continue;
+      if (IGNORE_FILES.has(entry.name.toLowerCase()) || IGNORE_EXTS.has(ext) || entry.name.startsWith('.env')) continue;
       files.push({ rel, full });
     }
   }

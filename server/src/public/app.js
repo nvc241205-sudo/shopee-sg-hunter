@@ -2397,17 +2397,127 @@
       if (pill) pill.textContent = `${cfg.base_url || 'http://127.0.0.1:18610'} · ${cfg.model || 'muse-spark'}`;
 
       if (badge && cfg.last_tested_at) {
-        const ok = /^Đã kết nối/i.test(cfg.last_status || '');
+        const ok = /Đã kết nối|tích hợp sẵn|Tự động đẩy|Đã kích hoạt|tự chuyển sang Muse/i.test(cfg.last_status || '');
         badge.textContent = ok ? 'Đã kết nối' : 'Chưa kết nối';
         badge.className = `badge ${ok ? 'badge-green' : 'badge-orange'}`;
         if (msg && cfg.last_status) {
-          msg.textContent = (ok ? '✓ ' : '⚠️ ') + cfg.last_status;
+          msg.textContent = (ok ? '✓ ' : '⚠️ ') + String(cfg.last_status).replace(/^[✓⚠️]\s*/, '');
           msg.className = `status-msg ${ok ? 'text-green' : 'text-orange'}`;
         }
       }
       syncStep1EngineUI();
+      await loadBuiltinMuseState();
     } catch (_) {}
   }
+
+  let museBuiltinLoginPoller = null;
+
+  async function loadBuiltinMuseState() {
+    try {
+      const st = await api('/api/muse/builtin/state');
+      const bBadge = document.getElementById('museBuiltinBadge');
+      const bMsg = document.getElementById('museBuiltinStatusMsg');
+      if (bBadge) {
+        if (st.cookieCount > 0 && st.hasEssential) {
+          bBadge.textContent = `✓ Muse Tích Hợp · ${st.cookieCount} cookie`;
+          bBadge.className = 'badge badge-green';
+        } else if (st.cookieCount > 0) {
+          bBadge.textContent = `⚠️ Muse Tích Hợp · ${st.cookieCount} cookie`;
+          bBadge.className = 'badge badge-orange';
+        } else {
+          bBadge.textContent = '✨ Muse Tích Hợp · Chưa nạp Cookie';
+          bBadge.className = 'badge badge-blue';
+        }
+      }
+      if (bMsg) {
+        if (st.loginInProgress) {
+          bMsg.textContent = '⏳ ' + (st.loginStatus || 'Đang chờ bạn đăng nhập trên cửa sổ Muse.ai...');
+          bMsg.className = 'status-msg text-blue';
+        } else if (st.lastStatus) {
+          bMsg.textContent = st.lastStatus;
+          bMsg.className = `status-msg ${st.cookieCount > 0 && st.hasEssential ? 'text-green' : 'muted'}`;
+        }
+      }
+      if (!st.loginInProgress && museBuiltinLoginPoller) {
+        clearInterval(museBuiltinLoginPoller);
+        museBuiltinLoginPoller = null;
+      }
+    } catch (_) {}
+  }
+
+  document.getElementById('btnMuseBuiltinActivate')?.addEventListener('click', async () => {
+    const msg = document.getElementById('museApiStatusMsg');
+    try {
+      const res = await api('/api/muse/builtin/activate', { method: 'POST', body: JSON.stringify({}) });
+      await loadMuseApiConfig();
+      if (msg) {
+        msg.textContent = `✓ Đã tự động gắn Muse AI tích hợp (${res.endpointUrl}) & API Key!`;
+        msg.className = 'status-msg text-green';
+      }
+    } catch (e) {
+      if (msg) { msg.textContent = '✕ ' + e.message; msg.className = 'status-msg text-red'; }
+    }
+  });
+
+  document.getElementById('btnMuseBuiltinLogin')?.addEventListener('click', async () => {
+    const bMsg = document.getElementById('museBuiltinStatusMsg');
+    try {
+      const res = await api('/api/muse/builtin/browser-login', { method: 'POST', body: JSON.stringify({}) });
+      if (bMsg) {
+        bMsg.textContent = '⏳ ' + (res.status || 'Đã mở cửa sổ Muse.ai — hãy đăng nhập, App sẽ tự bắt Cookie!');
+        bMsg.className = 'status-msg text-blue';
+      }
+      if (museBuiltinLoginPoller) clearInterval(museBuiltinLoginPoller);
+      museBuiltinLoginPoller = setInterval(async () => {
+        await loadBuiltinMuseState();
+        await loadMuseApiConfig();
+      }, 2000);
+    } catch (e) {
+      if (bMsg) { bMsg.textContent = '✕ ' + e.message; bMsg.className = 'status-msg text-red'; }
+    }
+  });
+
+  document.getElementById('btnMuseBuiltinSaveCookie')?.addEventListener('click', async () => {
+    const inp = document.getElementById('museBuiltinCookieInput');
+    const bMsg = document.getElementById('museBuiltinStatusMsg');
+    const raw = (inp?.value || '').trim();
+    if (!raw) {
+      if (bMsg) { bMsg.textContent = '⚠️ Hãy dán chuỗi Cookie muse.ai trước khi lưu.'; bMsg.className = 'status-msg text-orange'; }
+      return;
+    }
+    try {
+      await api('/api/muse/builtin/cookies', { method: 'POST', body: JSON.stringify({ cookie_raw: raw }) });
+      if (inp) inp.value = '';
+      await loadMuseApiConfig();
+      if (bMsg) {
+        bMsg.textContent = '✓ Đã lưu Cookie Muse.ai & tự kích hoạt Muse AI tích hợp!';
+        bMsg.className = 'status-msg text-green';
+      }
+    } catch (e) {
+      if (bMsg) { bMsg.textContent = '✕ ' + e.message; bMsg.className = 'status-msg text-red'; }
+    }
+  });
+
+  document.getElementById('btnMuseBuiltinClear')?.addEventListener('click', async () => {
+    await api('/api/muse/builtin/clear', { method: 'POST', body: JSON.stringify({}) }).catch(() => {});
+    await loadBuiltinMuseState();
+  });
+
+  document.getElementById('btnMuseExportPreset')?.addEventListener('click', async () => {
+    const bMsg = document.getElementById('museBuiltinStatusMsg');
+    try {
+      const res = await api('/api/muse/builtin/export-preset', {
+        method: 'POST',
+        body: JSON.stringify({ include_shopee: true }),
+      });
+      if (bMsg) {
+        bMsg.textContent = `✓ Đã xuất cấu hình chia sẻ (${res.cookieCount} cookie Muse + API) tại ${res.path}. Chạy build-portable-app.ps1 -IncludeTeamPreset để đóng gói cho Team!`;
+        bMsg.className = 'status-msg text-green';
+      }
+    } catch (e) {
+      if (bMsg) { bMsg.textContent = '✕ ' + e.message; bMsg.className = 'status-msg text-red'; }
+    }
+  });
 
   document.getElementById('chkShowMuseApiKey')?.addEventListener('change', (e) => {
     const el = document.getElementById('museApiKey');

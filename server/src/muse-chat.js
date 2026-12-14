@@ -52,9 +52,16 @@ async function isMuse2ApiReachable(base, timeoutMs = 1800) {
 /**
  * Automatically launch Muse2API silently in the background if baseUrl is local and not responding yet.
  */
-export async function ensureMuse2ApiRunning(rawBaseUrl = 'http://127.0.0.1:18610') {
+export async function ensureMuse2ApiRunning(rawBaseUrl = 'http://127.0.0.1:8787') {
   const base = normalizeMuseApiBase(rawBaseUrl);
   if (!isLocalMuseUrl(base)) return { ok: true, remote: true };
+  // Built-in Muse AI server runs natively on our own port (8787) — always live!
+  try {
+    const u = new URL(base);
+    if (String(u.port || '80') === String(process.env.PORT || '8787')) {
+      return { ok: true, builtin: true };
+    }
+  } catch (_) {}
   if (await isMuse2ApiReachable(base, 1500)) return { ok: true, alreadyRunning: true };
 
   if (museAutoStartPromise) return museAutoStartPromise;
@@ -108,7 +115,7 @@ function normalizeMuseApiBase(rawUrl) {
 
 export async function getMuseApiConfig(db) {
   const defaults = {
-    base_url: 'http://127.0.0.1:18610',
+    base_url: `http://127.0.0.1:${process.env.PORT || 8787}`,
     api_key: '',
     model: 'muse-spark',
     timeout_sec: 120,

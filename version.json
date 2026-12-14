@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.1.1",
-  "build": 2,
-  "releasedAt": "2026-12-14T02:37:29.828Z",
-  "notes": "Tu dong sinh tu khoa Shopee SG tich hop san (khong can cai Muse2API)"
+  "version": "2.2.0",
+  "build": 3,
+  "releasedAt": "2026-12-14T02:59:04.530Z",
+  "notes": "Tích hợp sẵn máy chủ Muse AI (/v1/chat/completions) ngay trong App + tự động điền API Muse & hỗ trợ team-preset.json khi mở trên máy khác."
 }

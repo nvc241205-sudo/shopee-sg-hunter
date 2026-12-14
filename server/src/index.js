@@ -114,6 +114,15 @@ import {
   checkForGitHubUpdate,
   applyGitHubUpdate,
 } from './updater.js';
+import {
+  getBuiltinMuseState,
+  saveBuiltinMuseCookies,
+  clearBuiltinMuseCookies,
+  bootstrapMuseConfigOnStartup,
+  exportTeamPresetFile,
+  builtinMuseEngine,
+  handleBuiltinChatCompletions,
+} from './muse-builtin.js';
 import { MultiChromeManager, detectChromeExecutable } from './chrome-manager.js';
 import { LocalTunnelManager } from './tunnel-manager.js';
 import { parseUniversalCookies } from './cookie-utils.js';
@@ -217,6 +226,7 @@ export async function startServer(opts = {}) {
       'shopee_open_api',
       'cookie_pools',
       'muse_api_config_v1',
+      'muse_builtin_state_v1',
       'image_checker_config',
     ]) {
       try {
@@ -712,6 +722,48 @@ export async function startServer(opts = {}) {
       }
 
       // ======================================================================
+      // BUILT-IN NATIVE MUSE AI SERVER (OpenAI-Compatible `/v1/*` & `/healthz`)
+      // ======================================================================
+      if (req.method === 'GET' && pathname === '/healthz') {
+        const bState = await getBuiltinMuseState(rootDb);
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'shopee-sg-hunter-muse-builtin',
+          cookieCount: bState.cookieCount,
+          hasEssential: bState.hasEssential,
+          models: ['muse-spark'],
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/v1/models') {
+        return sendJson(res, 200, {
+          object: 'list',
+          data: [
+            { id: 'muse-spark', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'muse-builtin' },
+          ],
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/v1/chat/completions') {
+        const bState = await getBuiltinMuseState(rootDb);
+        const authHdr = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+        const remoteIp = String(req.socket?.remoteAddress || '');
+        const isLocal = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1';
+        if (!isLocal && bState.apiKey && authHdr !== bState.apiKey) {
+          return sendJson(res, 401, { error: { message: 'Sai API Key (Bearer m2a_...) cho Muse AI tích hợp.' } });
+        }
+        const body = await readJsonBody(req);
+        try {
+          const completion = await handleBuiltinChatCompletions(rootDb, dataDir, body);
+          return sendJson(res, 200, completion);
+        } catch (err) {
+          return sendJson(res, Number(err?.statusCode) || 500, {
+            error: { message: err?.message || String(err) },
+          });
+        }
+      }
+
+      // ======================================================================
       // C. STATIC WEB DASHBOARD
       // ======================================================================
       if (!pathname.startsWith('/api/')) {
@@ -814,6 +866,97 @@ export async function startServer(opts = {}) {
           }
         }, 120);
         return;
+      }
+
+      // ======================================================================
+      // BUILT-IN MUSE AI MANAGEMENT APIS (Cookie / 1-Click Login / Auto-Preset)
+      // ======================================================================
+      if (req.method === 'GET' && pathname === '/api/muse/builtin/state') {
+        const bState = await getBuiltinMuseState(rootDb);
+        return sendJson(res, 200, {
+          ok: true,
+          endpointUrl: `http://127.0.0.1:${actualPort}`,
+          apiKey: bState.apiKey,
+          cookieCount: bState.cookieCount,
+          hasEssential: bState.hasEssential,
+          accountLabel: bState.accountLabel,
+          browserFound: bState.browserFound,
+          lastStatus: bState.lastStatus,
+          loginInProgress: builtinMuseEngine.loginInProgress,
+          loginStatus: builtinMuseEngine.loginStatus,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/muse/builtin/cookies') {
+        const body = await readJsonBody(req);
+        try {
+          const saved = await saveBuiltinMuseCookies(rootDb, body.cookie_raw || '', body.account_label || '');
+          // Also automatically wire active Muse API config to built-in server!
+          const endpointUrl = `http://127.0.0.1:${actualPort}`;
+          await saveMuseApiConfig(db, {
+            base_url: endpointUrl,
+            api_key: saved.apiKey,
+            model: 'muse-spark',
+            last_status: saved.lastStatus,
+            last_tested_at: Date.now(),
+          });
+          if (db !== rootDb) {
+            await saveMuseApiConfig(rootDb, {
+              base_url: endpointUrl,
+              api_key: saved.apiKey,
+              model: 'muse-spark',
+              last_status: saved.lastStatus,
+              last_tested_at: Date.now(),
+            });
+          }
+          return sendJson(res, 200, { ok: true, endpointUrl, builtin: { ...saved, cookies: undefined } });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/muse/builtin/browser-login') {
+        try {
+          const out = await builtinMuseEngine.startInteractiveLogin(rootDb, dataDir);
+          const bState = await getBuiltinMuseState(rootDb);
+          await saveMuseApiConfig(db, {
+            base_url: `http://127.0.0.1:${actualPort}`,
+            api_key: bState.apiKey,
+            model: 'muse-spark',
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/muse/builtin/activate') {
+        const bState = await getBuiltinMuseState(rootDb);
+        const endpointUrl = `http://127.0.0.1:${actualPort}`;
+        const cfg = await saveMuseApiConfig(db, {
+          base_url: endpointUrl,
+          api_key: bState.apiKey,
+          model: 'muse-spark',
+          last_status: bState.cookieCount > 0
+            ? `✓ Đã kích hoạt Muse AI tích hợp (${bState.cookieCount} cookie)`
+            : `✓ Đã gắn Muse AI tích hợp (${endpointUrl}) — sẵn sàng kết nối`,
+          last_tested_at: Date.now(),
+        });
+        return sendJson(res, 200, { ok: true, config: cfg, endpointUrl });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/muse/builtin/clear') {
+        const cleared = await clearBuiltinMuseCookies(rootDb);
+        return sendJson(res, 200, { ok: true, builtin: { ...cleared, cookies: undefined } });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/muse/builtin/export-preset') {
+        const body = await readJsonBody(req);
+        const out = await exportTeamPresetFile(rootDb, {
+          publicMuseUrl: body.public_muse_url || '',
+          includeShopee: Boolean(body.include_shopee),
+        });
+        return sendJson(res, 200, out);
       }
 
       // Built-in Local Webhook Receiver (accepts POST payloads from flushWebhookQueue / sendTestWebhook)
@@ -2857,17 +3000,14 @@ export async function startServer(opts = {}) {
     chromeManager.autoStartConfigured().catch((e) => console.error('[ChromeAutoStart]', e));
   }
 
-  // Auto-start local Muse2API silently in the background so users never have to run 02_CHAY_MUSE2API.bat manually!
-  getMuseApiConfig(rootDb)
-    .then((mc) => ensureMuse2ApiRunning(mc.base_url))
-    .then((r) => {
-      if (r?.autoStarted) {
-        console.log(`[Muse2API AutoStart] Đã tự động bật ngầm Muse2API từ ${r.dir}`);
-      } else if (r?.alreadyRunning) {
-        console.log(`[Muse2API AutoStart] Muse2API đã sẵn sàng.`);
-      }
+  // Auto-bootstrap built-in Muse AI & optional private `team-preset.json` on EVERY startup!
+  bootstrapMuseConfigOnStartup(rootDb, actualPort)
+    .then((bState) => {
+      console.log(
+        `[Muse AI Built-in] Sẵn sàng tại http://127.0.0.1:${actualPort}/v1/chat/completions (${bState.cookieCount} cookie muse.ai).`
+      );
     })
-    .catch((e) => console.error('[Muse2API AutoStart]', e?.message || e));
+    .catch((e) => console.error('[Muse AI Built-in]', e?.message || e));
 
   // Lightweight 30s ticker for per-workspace daily auto-scheduled AI Agent queues
   const schedTimer = setInterval(() => {
