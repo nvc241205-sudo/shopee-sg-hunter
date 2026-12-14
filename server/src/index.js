@@ -95,6 +95,15 @@ import {
 import {
   pushLiveShopeeCookieToDb,
   shopeeVerifyManager,
+  listShopeeAccounts,
+  createShopeeAccount,
+  bulkImportShopeeAccounts,
+  updateShopeeAccount,
+  deleteShopeeAccount,
+  openShopeeAccountBrowser,
+  captureShopeeAccountCookie,
+  syncAllAccountsToPool,
+  importExistingPoolToAccounts,
 } from './shopee-cookie-sync.js';
 import {
   getAgentPipelineConfig,
@@ -1143,6 +1152,93 @@ export async function startServer(opts = {}) {
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
         }
+      }
+
+      // ======================================================================
+      // MULTI-ACCOUNT SHOPEE SG MANAGER (ISOLATED PROFILES + WEB COOKIE LOGIN)
+      // ======================================================================
+      if (req.method === 'GET' && pathname === '/api/shopee-accounts') {
+        const accounts = await listShopeeAccounts(db);
+        return sendJson(res, 200, { ok: true, accounts });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee-accounts') {
+        const body = await readJsonBody(req);
+        try {
+          if (body.bulk_text) {
+            const out = await bulkImportShopeeAccounts(db, body.bulk_text, body.pool || 'storefront');
+            return sendJson(res, 201, out);
+          }
+          const acc = await createShopeeAccount(db, body);
+          return sendJson(res, 201, { ok: true, account: acc });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee-accounts/sync-all') {
+        try {
+          const out = await syncAllAccountsToPool(db);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee-accounts/import-from-pool') {
+        const out = await importExistingPoolToAccounts(db);
+        return sendJson(res, 200, out);
+      }
+
+      const sgAccOpenMatch = pathname.match(/^\/api\/shopee-accounts\/([^/]+)\/open$/);
+      if (req.method === 'POST' && sgAccOpenMatch) {
+        const accId = decodeURIComponent(sgAccOpenMatch[1]);
+        const body = await readJsonBody(req);
+        try {
+          const out = await openShopeeAccountBrowser({
+            db,
+            dataDir,
+            id: accId,
+            targetUrl: body.target_url || '',
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      const sgAccCapMatch = pathname.match(/^\/api\/shopee-accounts\/([^/]+)\/capture$/);
+      if (req.method === 'POST' && sgAccCapMatch) {
+        const accId = decodeURIComponent(sgAccCapMatch[1]);
+        const body = await readJsonBody(req);
+        try {
+          const out = await captureShopeeAccountCookie({
+            db,
+            id: accId,
+            closeAfter: body.close_after !== false,
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      const sgAccItemMatch = pathname.match(/^\/api\/shopee-accounts\/([^/]+)$/);
+      if (sgAccItemMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
+        const accId = decodeURIComponent(sgAccItemMatch[1]);
+        const body = await readJsonBody(req);
+        try {
+          const account = await updateShopeeAccount(db, accId, body);
+          return sendJson(res, 200, { ok: true, account });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (sgAccItemMatch && req.method === 'DELETE') {
+        const accId = decodeURIComponent(sgAccItemMatch[1]);
+        const out = await deleteShopeeAccount(db, accId, dataDir);
+        return sendJson(res, 200, out);
       }
 
       if (req.method === 'POST' && pathname === '/api/commission/ping-proxies') {

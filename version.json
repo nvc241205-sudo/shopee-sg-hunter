@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.3.0",
-  "build": 5,
-  "releasedAt": "2026-12-14T03:56:36.521Z",
-  "notes": "Thêm tùy chỉnh số luồng check ảnh (1-64 luồng × 1-15 SP/lô) + sửa lỗi nghẽn 1 SP/phút khi cookie lỗi + tự đồng bộ Cookie Shopee SG sau khi xác minh (trong App & Extension) + tự tạm dừng Checkpoint khi dính 418."
+  "version": "2.4.0",
+  "build": 6,
+  "releasedAt": "2026-12-14T04:17:08.291Z",
+  "notes": "Thêm Quản Lý Tài Khoản Shopee SG (mỗi nick 1 Profile trình duyệt riêng, đăng nhập sẵn bằng Cookie Web qua CDP, tự hút Cookie mới & đồng bộ thẳng vào Bể Cookie)."
 }

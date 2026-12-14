@@ -498,6 +498,92 @@
           </div>
         </div>
 
+        <!-- MULTI-ACCOUNT SHOPEE SG MANAGER CARD (ISOLATED PROFILES + WEB COOKIE LOGIN) -->
+        <div class="card ui-card-spacious" style="margin-bottom:20px;">
+          <div class="field-label-row" style="margin-bottom:14px;gap:10px;flex-wrap:wrap;">
+            <div>
+              <h3>👤 Quản Lý Tài Khoản Shopee SG (Đăng Nhập Cookie Web &amp; Tự Lấy Cookie)</h3>
+              <p class="muted">Mỗi tài khoản có <strong>1 Profile trình duyệt riêng</strong> (không đá phiên nhau). Hỗ trợ <strong>đăng nhập bằng Cookie Web</strong>, tự xác minh/giải CAPTCHA trên cửa sổ riêng rồi tự hút Cookie mới đẩy thẳng vào Bể Cookie.</p>
+            </div>
+            <div class="btn-group" style="flex-wrap:wrap;">
+              <span id="sgAccCountBadge" class="badge badge-blue">0 tài khoản</span>
+              <button type="button" id="btnToggleAddSgAcc" class="btn btn-primary btn-sm">+ Thêm tài khoản</button>
+              <button type="button" id="btnToggleBulkSgAcc" class="btn btn-ghost btn-sm">📋 Nhập nhiều nick</button>
+              <button type="button" id="btnImportPoolToAccs" class="btn btn-ghost btn-sm" title="Tự động chuyển các Cookie đang có trong Bể Cookie lên danh sách tài khoản để quản lý riêng">⬇️ Nạp từ Bể Cookie</button>
+              <button type="button" id="btnSyncAllSgAccs" class="btn btn-ghost btn-sm" title="Đẩy toàn bộ Cookie mới nhất của tất cả tài khoản xuống Bể Cookie">🔄 Đồng bộ tất cả vào Bể</button>
+            </div>
+          </div>
+
+          <!-- ADD SINGLE ACCOUNT DRAWER -->
+          <div id="sgAccAddBox" class="ag-batch-drawer hidden" style="margin-bottom:14px;">
+            <div class="filter-row" style="gap:10px;margin-bottom:10px;">
+              <div class="field grow">
+                <label for="sgAccLabel">Tên nick / Ghi chú</label>
+                <input type="text" id="sgAccLabel" placeholder="VD: Nick SG #1" />
+              </div>
+              <div class="field grow">
+                <label for="sgAccUser">Tài khoản / SĐT / Email (tùy chọn)</label>
+                <input type="text" id="sgAccUser" placeholder="Để trống nếu chỉ dùng Cookie Web" />
+              </div>
+              <div class="field grow">
+                <label for="sgAccPass">Mật khẩu (tùy chọn)</label>
+                <input type="password" id="sgAccPass" placeholder="Ghi chú để copy nhanh khi login" />
+              </div>
+              <div class="field grow">
+                <label for="sgAccProxy">Proxy riêng (tùy chọn)</label>
+                <input type="text" id="sgAccProxy" class="mono" placeholder="ip:port:user:pass" />
+              </div>
+              <div class="field">
+                <label for="sgAccPool">Đẩy vào bể</label>
+                <select id="sgAccPool" style="min-width:130px;">
+                  <option value="storefront" selected>Cào SP (chính)</option>
+                  <option value="affiliate">Affiliate HH</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:10px;">
+              <label for="sgAccCookie">Cookie Web Shopee SG (tùy chọn — dán chuỗi Cookie Header hoặc Cookie-Editor JSON để tự đăng nhập khi mở trình duyệt)</label>
+              <textarea id="sgAccCookie" rows="2" class="mono-input" placeholder="SPC_ST=...; SPC_U=...; csrftoken=... hoặc dán JSON Cookie-Editor..."></textarea>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btnSaveNewSgAcc" class="btn btn-primary btn-sm">💾 Lưu tài khoản</button>
+              <button type="button" id="btnSaveAndOpenSgAcc" class="btn btn-ghost btn-sm">🔑 Lưu &amp; Mở trình duyệt đăng nhập ngay</button>
+              <button type="button" id="btnCancelAddSgAcc" class="btn btn-ghost btn-sm">Đóng</button>
+            </div>
+          </div>
+
+          <!-- BULK IMPORT ACCOUNTS DRAWER -->
+          <div id="sgAccBulkBox" class="ag-batch-drawer hidden" style="margin-bottom:14px;">
+            <div class="field" style="margin-bottom:10px;">
+              <label for="sgAccBulkInput">Nhập nhiều tài khoản (mỗi dòng 1 nick dạng <code>Tên | User | Pass | Proxy</code> hoặc <code>User | Pass | Proxy</code>)</label>
+              <textarea id="sgAccBulkInput" rows="4" class="mono-input" placeholder="Nick SG 1 | user01@mail.com | pass123 | 103.1.2.3:8080:u:p&#10;Nick SG 2 | user02@mail.com | pass456"></textarea>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btnDoBulkSgAcc" class="btn btn-primary btn-sm">📥 Nhập danh sách tài khoản</button>
+              <button type="button" id="btnCancelBulkSgAcc" class="btn btn-ghost btn-sm">Đóng</button>
+            </div>
+          </div>
+
+          <div id="sgAccStatusMsg" class="status-msg" style="margin-bottom:10px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:42px;">#</th>
+                  <th>Tài khoản (Profile riêng)</th>
+                  <th>Proxy riêng</th>
+                  <th>Trạng thái Cookie SG</th>
+                  <th style="width:330px;">Thao tác (Cookie Web / Lấy Cookie)</th>
+                </tr>
+              </thead>
+              <tbody id="sgAccTbody">
+                <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px;">Chưa có tài khoản nào. Bấm <strong>+ Thêm tài khoản</strong> hoặc <strong>⬇️ Nạp từ Bể Cookie</strong> để quản lý từng nick độc lập!</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- BUILT-IN MUSE AI + MUSE2API CONFIG CARD -->
         <div class="card ui-card-spacious">
           <div class="field-label-row" style="margin-bottom:14px;gap:10px;flex-wrap:wrap;">

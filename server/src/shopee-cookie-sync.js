@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -144,8 +145,8 @@ export async function pushLiveShopeeCookieToDb(db, { cookieHeader, proxy = '', p
   const upserted = upsertCookieIntoPoolText(currentText, cookieHeader, { proxy });
   const patch =
     targetPool === 'affiliate'
-      ? { affiliatePoolText: upserted.text }
-      : { storefrontPoolText: upserted.text };
+      ? { pools: { affiliatePoolText: upserted.text } }
+      : { pools: { storefrontPoolText: upserted.text } };
 
   await saveScraperResources(db, patch);
   return {
@@ -371,3 +372,472 @@ class ShopeeVerifySessionManager {
 }
 
 export const shopeeVerifyManager = new ShopeeVerifySessionManager();
+
+// ============================================================================
+// MULTI-ACCOUNT SHOPEE SG MANAGER (1 ISOLATED BROWSER PROFILE PER ACCOUNT!)
+// ============================================================================
+const ACCOUNT_CDP_BASE_PORT = 19220;
+const activeAccountWindows = new Map(); // accId -> { proc, port, open, note, captured, watcherToken }
+
+async function ensureShopeeAccountsTable(db) {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS shopee_cookie_accounts (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      username TEXT DEFAULT '',
+      password TEXT DEFAULT '',
+      proxy TEXT DEFAULT '',
+      pool TEXT DEFAULT 'storefront',
+      spc_u TEXT DEFAULT '',
+      cookie_header TEXT DEFAULT '',
+      cookie_count INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'pending',
+      status_note TEXT DEFAULT '',
+      last_sync_at BIGINT DEFAULT 0,
+      created_at BIGINT NOT NULL
+    )
+  `);
+}
+
+function allocateAccountCdpPort() {
+  const used = new Set();
+  for (const w of activeAccountWindows.values()) {
+    if (w.proc && w.proc.exitCode === null && w.port) used.add(w.port);
+  }
+  for (let p = ACCOUNT_CDP_BASE_PORT; p < ACCOUNT_CDP_BASE_PORT + 40; p++) {
+    if (!used.has(p)) return p;
+  }
+  return ACCOUNT_CDP_BASE_PORT;
+}
+
+async function readShopeeCookiesOnPort(port) {
+  const resp = await fetch(`http://127.0.0.1:${port}/json/list`, {
+    signal: AbortSignal.timeout(2200),
+  });
+  if (!resp.ok) throw new Error('Cửa sổ trình duyệt của tài khoản này chưa sẵn sàng hoặc đã đóng.');
+  const targets = await resp.json();
+  const pages = (Array.isArray(targets) ? targets : []).filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+  const shopeePage = pages.find((p) => /shopee\.sg/i.test(String(p.url || ''))) || pages[0];
+  if (!shopeePage) throw new Error('Không tìm thấy tab shopee.sg trong cửa sổ tài khoản.');
+
+  const res = await cdpCallOnce(shopeePage.webSocketDebuggerUrl, 'Network.getAllCookies', {}, 6000);
+  const allCookies = Array.isArray(res?.cookies) ? res.cookies : [];
+  const sgCookies = allCookies.filter((c) => /shopee\.sg$/i.test(String(c.domain || '').replace(/^\./, '')));
+  const header = sgCookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  return {
+    url: String(shopeePage.url || ''),
+    cookies: sgCookies,
+    header,
+    spcU: extractSpcU(header),
+    spcSt: extractCookieField(header, 'SPC_ST'),
+    csrf: extractCookieField(header, 'csrftoken'),
+  };
+}
+
+export async function listShopeeAccounts(db) {
+  await ensureShopeeAccountsTable(db);
+  const rows = await db.all(`SELECT * FROM shopee_cookie_accounts ORDER BY created_at ASC`);
+  return rows.map((r) => {
+    const win = activeAccountWindows.get(r.id);
+    const isOpen = Boolean(win && win.proc && win.proc.exitCode === null);
+    if (win && !isOpen) activeAccountWindows.delete(r.id);
+    return {
+      ...r,
+      has_cookie: Boolean(r.cookie_header && r.cookie_count > 0),
+      browser_open: isOpen,
+      live_note: isOpen && win?.note ? win.note : '',
+    };
+  });
+}
+
+export async function createShopeeAccount(db, input = {}) {
+  await ensureShopeeAccountsTable(db);
+  const now = Date.now();
+  const id = 'sgacc_' + crypto.randomUUID().slice(0, 8);
+  const label = String(input.label || input.username || `Nick SG #${Math.floor(Math.random() * 900 + 100)}`).trim();
+  const username = String(input.username || '').trim();
+  const password = String(input.password || '').trim();
+  const proxy = String(input.proxy || '').trim();
+  const pool = input.pool === 'affiliate' ? 'affiliate' : 'storefront';
+  const rawCookie = String(input.cookie_header || '').trim();
+  const norm = rawCookie ? normalizeShopeeCookieHeader(rawCookie) : { header: '', count: 0 };
+  const spcU = norm.header ? extractSpcU(norm.header) : '';
+  const status = norm.header ? 'active' : 'pending';
+  const statusNote = norm.header
+    ? `✓ Đã nạp ${norm.count} cookie${spcU ? ` (SPC_U=${spcU})` : ''}`
+    : 'Chưa lấy Cookie — bấm "Mở trình duyệt" để đăng nhập';
+
+  await db.run(
+    `INSERT INTO shopee_cookie_accounts
+     (id, label, username, password, proxy, pool, spc_u, cookie_header, cookie_count, status, status_note, last_sync_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, label, username, password, proxy, pool, spcU, norm.header, norm.count, status, statusNote, norm.header ? now : 0, now]
+  );
+
+  if (norm.header) {
+    await pushLiveShopeeCookieToDb(db, { cookieHeader: norm.header, proxy, pool }).catch(() => {});
+  }
+  return db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+}
+
+export async function bulkImportShopeeAccounts(db, bulkText = '', defaultPool = 'storefront') {
+  await ensureShopeeAccountsTable(db);
+  const lines = String(bulkText || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith('#'));
+  if (!lines.length) throw new Error('Chưa nhập dòng tài khoản nào.');
+
+  const created = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split('|').map((s) => s.trim());
+    let label = '';
+    let username = '';
+    let password = '';
+    let proxy = '';
+
+    if (parts.length >= 4) {
+      [label, username, password, proxy] = parts;
+    } else if (parts.length === 3) {
+      [username, password, proxy] = parts;
+      label = username || `Nick SG #${i + 1}`;
+    } else if (parts.length === 2) {
+      // Either `username|password` or `label|ip:port...`
+      if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+/.test(parts[1])) {
+        [label, proxy] = parts;
+      } else {
+        [username, password] = parts;
+        label = username;
+      }
+    } else {
+      label = parts[0];
+      username = parts[0];
+    }
+
+    const row = await createShopeeAccount(db, {
+      label: label || `Nick SG #${i + 1}`,
+      username,
+      password,
+      proxy,
+      pool: defaultPool,
+    });
+    created.push(row);
+  }
+  return { ok: true, count: created.length, accounts: created };
+}
+
+export async function updateShopeeAccount(db, id, patch = {}) {
+  await ensureShopeeAccountsTable(db);
+  const cur = await db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+  if (!cur) throw new Error('Không tìm thấy tài khoản.');
+  const label = patch.label !== undefined ? String(patch.label).trim() || cur.label : cur.label;
+  const username = patch.username !== undefined ? String(patch.username).trim() : cur.username;
+  const password = patch.password !== undefined ? String(patch.password).trim() : cur.password;
+  const proxy = patch.proxy !== undefined ? String(patch.proxy).trim() : cur.proxy;
+  const pool = patch.pool !== undefined ? (patch.pool === 'affiliate' ? 'affiliate' : 'storefront') : cur.pool;
+
+  let cookieHeader = cur.cookie_header || '';
+  let cookieCount = Number(cur.cookie_count || 0);
+  let spcU = cur.spc_u || '';
+  let status = cur.status || 'pending';
+  let statusNote = cur.status_note || '';
+  let lastSyncAt = Number(cur.last_sync_at || 0);
+
+  if (patch.cookie_header !== undefined && String(patch.cookie_header).trim()) {
+    const norm = normalizeShopeeCookieHeader(patch.cookie_header);
+    if (!norm.header) throw new Error('Cookie Web không hợp lệ.');
+    cookieHeader = norm.header;
+    cookieCount = norm.count;
+    spcU = extractSpcU(norm.header) || spcU;
+    status = 'active';
+    lastSyncAt = Date.now();
+    statusNote = `✓ Đã nạp ${cookieCount} Cookie Web${spcU ? ` (SPC_U=${spcU})` : ''}`;
+  }
+
+  await db.run(
+    `UPDATE shopee_cookie_accounts
+     SET label = ?, username = ?, password = ?, proxy = ?, pool = ?,
+         spc_u = ?, cookie_header = ?, cookie_count = ?, status = ?, status_note = ?, last_sync_at = ?
+     WHERE id = ?`,
+    [label, username, password, proxy, pool, spcU, cookieHeader, cookieCount, status, statusNote, lastSyncAt, id]
+  );
+
+  // Sync updated cookie/proxy into Cookie Pool automatically
+  if (cookieHeader) {
+    await pushLiveShopeeCookieToDb(db, { cookieHeader, proxy, pool }).catch(() => {});
+  }
+  return db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+}
+
+export async function deleteShopeeAccount(db, id, dataDir = '') {
+  await ensureShopeeAccountsTable(db);
+  const win = activeAccountWindows.get(id);
+  if (win) {
+    win.watcherToken++;
+    try { if (win.proc) win.proc.kill(); } catch (_) {}
+    activeAccountWindows.delete(id);
+  }
+  await db.run(`DELETE FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+  if (dataDir) {
+    try {
+      const pDir = path.join(dataDir, 'shopee-accounts', id);
+      if (fs.existsSync(pDir)) fs.rmSync(pDir, { recursive: true, force: true });
+    } catch (_) {}
+  }
+  return { ok: true, id };
+}
+
+export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = '' }) {
+  await ensureShopeeAccountsTable(db);
+  const acc = await db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+  if (!acc) throw new Error('Không tìm thấy tài khoản.');
+
+  const bin = detectBrowserBinary();
+  if (!bin) throw new Error('Không tìm thấy Microsoft Edge hoặc Google Chrome trên máy.');
+
+  // Close existing window for this same account if open
+  const prev = activeAccountWindows.get(id);
+  if (prev) {
+    prev.watcherToken++;
+    try { if (prev.proc) prev.proc.kill(); } catch (_) {}
+    activeAccountWindows.delete(id);
+  }
+
+  const port = allocateAccountCdpPort();
+  const profileDir = path.join(dataDir, 'shopee-accounts', id);
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const openUrl =
+    targetUrl ||
+    (acc.pool === 'affiliate' ? 'https://affiliate.shopee.sg/' : 'https://shopee.sg/search?keyword=organizer');
+  const hasCookieToInject = Boolean(acc.cookie_header && String(acc.cookie_header).trim());
+
+  const args = [
+    `--remote-debugging-port=${port}`,
+    '--remote-allow-origins=*',
+    `--user-data-dir=${profileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--window-size=1180,820',
+  ];
+  if (acc.proxy) {
+    const hostPort = String(acc.proxy).trim().split(':').slice(0, 2).join(':');
+    if (hostPort && !hostPort.includes(' ')) {
+      args.push(`--proxy-server=${hostPort}`);
+    }
+  }
+  // Open about:blank first when injecting web cookies so cookies are active BEFORE first shopee.sg request!
+  args.push(hasCookieToInject ? 'about:blank' : openUrl);
+
+  const proc = spawn(bin, args, { detached: false, stdio: 'ignore' });
+  const winState = {
+    proc,
+    port,
+    open: true,
+    captured: false,
+    note: hasCookieToInject
+      ? `Đang nạp Cookie Web & mở "${acc.label}" trên Shopee.sg...`
+      : `Đã mở cửa sổ riêng cho "${acc.label}" — hãy đăng nhập / giải xác minh rồi bấm "📥 Lấy Cookie" (hoặc chờ tự bắt).`,
+    watcherToken: Date.now(),
+  };
+  activeAccountWindows.set(id, winState);
+
+  proc.on('exit', () => {
+    const cur = activeAccountWindows.get(id);
+    if (cur === winState) {
+      cur.open = false;
+      activeAccountWindows.delete(id);
+    }
+  });
+
+  // If account already has web cookies, inject them via CDP before navigating to shopee.sg!
+  if (hasCookieToInject) {
+    (async () => {
+      try {
+        const deadline = Date.now() + 12000;
+        let wsUrl = '';
+        while (Date.now() < deadline && proc.exitCode === null) {
+          await sleep(250);
+          try {
+            const lr = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1200) });
+            if (lr.ok) {
+              const targets = await lr.json();
+              const pg = (Array.isArray(targets) ? targets : []).find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+              if (pg) { wsUrl = pg.webSocketDebuggerUrl; break; }
+            }
+          } catch (_) {}
+        }
+        if (wsUrl) {
+          const parsed = parseUniversalCookies(acc.cookie_header, 'https://shopee.sg');
+          const cookiesToSet = (parsed.cookies || []).map((c) => ({
+            name: c.name,
+            value: c.value,
+            domain: c.domain || '.shopee.sg',
+            path: c.path || '/',
+            secure: true,
+            url: 'https://shopee.sg',
+          }));
+          // Batch inject via CDP Network.setCookies on single WebSocket
+          const WS = globalThis.WebSocket;
+          await new Promise((resolve) => {
+            const ws = new WS(wsUrl);
+            const timer = setTimeout(() => { try { ws.close(); } catch (_) {} resolve(); }, 8000);
+            ws.addEventListener('open', () => {
+              ws.send(JSON.stringify({ id: 1, method: 'Network.enable', params: {} }));
+              ws.send(JSON.stringify({ id: 2, method: 'Network.setCookies', params: { cookies: cookiesToSet } }));
+              ws.send(JSON.stringify({ id: 3, method: 'Page.navigate', params: { url: openUrl } }));
+            });
+            ws.addEventListener('message', (ev) => {
+              try {
+                const m = JSON.parse(String(ev.data || '{}'));
+                if (m.id === 3) {
+                  clearTimeout(timer);
+                  try { ws.close(); } catch (_) {}
+                  resolve();
+                }
+              } catch (_) {}
+            });
+            ws.addEventListener('error', () => { clearTimeout(timer); resolve(); });
+          });
+          winState.note = `✓ Đã tự đăng nhập "${acc.label}" bằng ${cookiesToSet.length} Cookie Web → nếu cần xác minh hãy giải rồi bấm "📥 Lấy Cookie"!`;
+        }
+      } catch (_) {}
+    })();
+  }
+
+  // Passive human-in-the-loop watcher: auto-captures once user finishes login/verification transition
+  const myToken = winState.watcherToken;
+  (async () => {
+    let initialSpcSt = '';
+    let sawChallenge = false;
+    const deadline = Date.now() + 300000;
+    await sleep(2500);
+    while (activeAccountWindows.get(id)?.watcherToken === myToken && proc.exitCode === null && Date.now() < deadline) {
+      try {
+        const snap = await readShopeeCookiesOnPort(port);
+        if (!initialSpcSt && snap.spcSt) initialSpcSt = snap.spcSt;
+        const isChallenge = /\/verify|\/buyer\/login|captcha|security/i.test(snap.url);
+        if (isChallenge) {
+          sawChallenge = true;
+          winState.note = `Đang chờ bạn hoàn tất đăng nhập / xác minh cho "${acc.label}"...`;
+        } else if (snap.spcSt && snap.spcU && snap.csrf) {
+          const refreshed = Boolean(initialSpcSt && snap.spcSt !== initialSpcSt);
+          if (sawChallenge || refreshed) {
+            await captureShopeeAccountCookie({ db, id, closeAfter: true });
+            return;
+          }
+        }
+      } catch (_) {}
+      await sleep(1600);
+    }
+  })();
+
+  return { ok: true, id, port, note: winState.note };
+}
+
+export async function captureShopeeAccountCookie({ db, id, closeAfter = true }) {
+  await ensureShopeeAccountsTable(db);
+  const acc = await db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+  if (!acc) throw new Error('Không tìm thấy tài khoản.');
+  const win = activeAccountWindows.get(id);
+  if (!win || !win.proc || win.proc.exitCode !== null) {
+    throw new Error(`Cửa sổ trình duyệt của "${acc.label}" chưa mở. Hãy bấm "🔑 Mở trình duyệt" trước.`);
+  }
+
+  const snap = await readShopeeCookiesOnPort(win.port);
+  if (!snap.header || snap.cookies.length < 2) {
+    throw new Error('Chưa đọc được Cookie shopee.sg. Hãy đăng nhập shopee.sg trên cửa sổ vừa mở trước.');
+  }
+  if (!snap.spcSt && !snap.csrf) {
+    throw new Error('Chưa thấy phiên đăng nhập (SPC_ST / csrftoken). Hãy hoàn tất đăng nhập rồi bấm Lấy Cookie.');
+  }
+
+  const pushed = await pushLiveShopeeCookieToDb(db, {
+    cookieHeader: snap.header,
+    proxy: acc.proxy || '',
+    pool: acc.pool || 'storefront',
+  });
+
+  const now = Date.now();
+  const spcU = snap.spcU || pushed.spcU || acc.spc_u || '';
+  const note = `✓ Đã lấy ${snap.cookies.length} cookie (SPC_U=${spcU || '?'}) & tự đẩy vào Bể ${acc.pool === 'affiliate' ? 'Affiliate' : 'Cào SP'}!`;
+  await db.run(
+    `UPDATE shopee_cookie_accounts
+     SET spc_u = ?, cookie_header = ?, cookie_count = ?, status = 'active', status_note = ?, last_sync_at = ?
+     WHERE id = ?`,
+    [spcU, snap.header, snap.cookies.length, note, now, id]
+  );
+
+  win.captured = true;
+  win.note = note;
+  if (closeAfter) {
+    win.watcherToken++;
+    try { win.proc.kill(); } catch (_) {}
+    activeAccountWindows.delete(id);
+  }
+
+  const updated = await db.get(`SELECT * FROM shopee_cookie_accounts WHERE id = ?`, [id]);
+  return { ok: true, account: updated, pushed, note };
+}
+
+export async function syncAllAccountsToPool(db) {
+  await ensureShopeeAccountsTable(db);
+  const rows = await db.all(
+    `SELECT * FROM shopee_cookie_accounts WHERE COALESCE(cookie_header, '') <> '' ORDER BY created_at ASC`
+  );
+  if (!rows.length) {
+    throw new Error('Chưa có tài khoản nào đã lấy Cookie để đồng bộ.');
+  }
+  let synced = 0;
+  let lastTotal = 0;
+  for (const acc of rows) {
+    const r = await pushLiveShopeeCookieToDb(db, {
+      cookieHeader: acc.cookie_header,
+      proxy: acc.proxy || '',
+      pool: acc.pool || 'storefront',
+    });
+    synced++;
+    lastTotal = r.totalCount;
+  }
+  return { ok: true, synced, totalPoolCount: lastTotal };
+}
+
+export async function importExistingPoolToAccounts(db) {
+  await ensureShopeeAccountsTable(db);
+  const resCfg = await getScraperResources(db);
+  const existing = await db.all(`SELECT spc_u, cookie_header FROM shopee_cookie_accounts`);
+  const existingSpcU = new Set(existing.map((r) => String(r.spc_u || '')).filter(Boolean));
+  const existingHeaders = new Set(existing.map((r) => String(r.cookie_header || '').trim()).filter(Boolean));
+
+  const poolsToScan = [
+    { pool: 'storefront', text: resCfg.pools?.storefrontPoolText || '' },
+    { pool: 'affiliate', text: resCfg.pools?.affiliatePoolText || '' },
+  ];
+
+  let imported = 0;
+  let idx = existing.length;
+  for (const { pool, text } of poolsToScan) {
+    const lines = String(text || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith('#'));
+    for (const line of lines) {
+      const norm = normalizeShopeeCookieHeader(line);
+      if (!norm.header) continue;
+      const spcU = extractSpcU(norm.header);
+      if ((spcU && existingSpcU.has(spcU)) || existingHeaders.has(norm.header)) continue;
+      idx++;
+      const label = spcU ? `Nick SG #${idx} (${spcU})` : `Nick SG #${idx}`;
+      await createShopeeAccount(db, {
+        label,
+        proxy: norm.proxy || '',
+        pool,
+        cookie_header: norm.header,
+      });
+      if (spcU) existingSpcU.add(spcU);
+      existingHeaders.add(norm.header);
+      imported++;
+    }
+  }
+  return { ok: true, imported };
+}
