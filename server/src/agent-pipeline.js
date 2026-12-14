@@ -584,15 +584,188 @@ async function saveAssetCacheBatch(db, entries = []) {
   } catch (_) {}
 }
 
+const SG_NICHE_SEED_BOOST = [
+  [/pet|thú cưng|chó|mèo|cat|dog/i, ['automatic pet feeder', 'cat water fountain', 'pet grooming vacuum', 'self cleaning cat litter box', 'dog harness leash set', 'pet hair remover roller']],
+  [/spice|gia vị|seasoning|kitchen|bếp/i, ['spice rack organizer', 'rotating spice jar set', 'electric pepper grinder', 'under sink kitchen organizer', 'oil dispenser bottle glass', 'magnetic spice jars']],
+  [/car|xe hơi|ô tô|sửa xe|auto|vehicle|repair/i, ['portable car tire inflator', 'car jump starter power bank', 'car repair tool kit', 'cordless car vacuum cleaner', 'magnetic car phone holder', 'car dent repair kit']],
+  [/garden|làm vườn|cây|plant/i, ['garden hose spray nozzle', 'solar garden pathway lights', 'gardening pruning shears set', 'automatic plant watering kit', 'led plant grow light', 'collapsible garden hose']],
+  [/network|ethernet|lan|dây mạng|wifi|router/i, ['cat8 ethernet cable', 'wifi 6 range extender', 'usb c gigabit ethernet adapter', 'flat cat6 lan cable', 'network cable crimping tool kit', 'mesh wifi router']],
+  [/camera|cctv|webcam|dashcam/i, ['wifi indoor security camera', 'mini car dash cam', 'wireless outdoor cctv camera', '4k webcam with microphone', 'baby monitor wifi camera', 'magnetic mini body camera']],
+  [/fan|quạt|cooling|mát/i, ['portable neck fan rechargeable', 'clip on desk fan', 'high speed handheld mini fan', 'bladeless standing fan', 'usb stroller fan', 'air circulator table fan']],
+  [/curtain|rèm|blind|màn/i, ['blackout thermal curtains', 'magnetic mosquito door screen', 'no drill curtain rod', 'sheer linen window curtains', 'roller blinds blackout', 'motorized smart curtain']],
+  [/pillow|chăn|gối|blanket|bedding|duvet/i, ['ergonomic memory foam pillow', 'cooling ice silk blanket', 'cervical neck support pillow', 'bamboo cooling bedsheet set', 'weighted blanket breathable', 'hotel goose down pillow']],
+  [/bed|giường|mattress|nệm/i, ['foldable guest bed mattress', 'cooling gel mattress topper', 'under bed storage organizer', 'bedside caddy organizer', 'waterproof mattress protector', 'adjustable bed backrest']],
+  [/keyboard|mouse|bàn phím|chuột|desk|gaming/i, ['wireless mechanical keyboard', 'ergonomic vertical mouse', 'monitor light bar led', 'desk mat leather xl', 'laptop cooling stand aluminum', 'usb c docking station']],
+  [/phone|điện thoại|charger|sạc|cable/i, ['magsafe wireless power bank', 'gan 65w fast charger', 'magnetic phone tripod stand', 'retractable car charger', 'wireless charging station 3 in 1', 'bluetooth selfie stick tripod']],
+  [/beauty|skincare|makeup|làm đẹp|mỹ phẩm/i, ['led makeup mirror rechargeable', 'rotating makeup organizer', 'facial cleansing brush electric', 'mini skincare fridge', 'hair straightener brush cordless', 'sonic facial massager']],
+  [/clean|dọn dẹp|vệ sinh|vacuum|mop/i, ['electric spin scrubber', 'cordless handheld vacuum', 'flat spin mop bucket set', 'window glass cleaner magnetic', 'steam cleaner handheld', 'automatic soap dispenser']],
+];
+
+const SUGGEST_JUNK_RE = /\b(near me|singapore|sg|shopee|lazada|amazon|qoo10|ikea|decathlon|courts|harvey norman|review|reviews|reddit|wiki|meaning|definition|how to|diy|recipe|salary|job|course|pdf|download|free|cheap|used|second hand|repair shop|service|mechanic|rental|hire)\b/i;
+
+const ECOM_BUYER_MODIFIERS = [
+  'organizer',
+  'portable',
+  'wireless',
+  'rechargeable',
+  'electric',
+  'heavy duty',
+  'foldable',
+  'smart',
+  'mini',
+  'set',
+  'kit',
+  'adjustable',
+  'waterproof',
+  'accessories',
+  'holder',
+  'stand',
+];
+
+async function translateNicheToEnglish(text) {
+  const cleaned = String(text || '').trim();
+  if (!cleaned) return '';
+  // Skip translate call if already pure ASCII English
+  if (/^[\x20-\x7E]+$/.test(cleaned)) return cleaned;
+  try {
+    const q = encodeURIComponent(cleaned);
+    const resp = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${q}`,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (resp.ok) {
+      const data = await resp.json();
+      const out = (Array.isArray(data?.[0]) ? data[0] : []).map((x) => x?.[0] || '').join('').trim();
+      if (out) return out;
+    }
+  } catch (_) {}
+  return cleaned;
+}
+
+async function fetchGoogleSgSuggestions(seed) {
+  try {
+    const q = encodeURIComponent(String(seed || '').trim());
+    if (!q) return [];
+    const resp = await fetch(
+      `https://suggestqueries.google.com/complete/search?client=firefox&gl=sg&hl=en&q=${q}`,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    const list = Array.isArray(data?.[1]) ? data[1] : [];
+    return list
+      .map((s) => String(s || '').trim())
+      .filter((s) => s.length >= 4 && s.length <= 68 && /^[\x20-\x7E]+$/.test(s) && !SUGGEST_JUNK_RE.test(s));
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Built-in Zero-Dependency Shopee SG Keyword Engine (automatic fallback when Muse2API is not installed/running).
+ * Translates any Vietnamese niche to English, enriches with high-converting affiliate product seeds,
+ * and pulls real Singapore buyer-intent autocomplete suggestions in parallel (~1.5s).
+ */
+async function generateSmartKeywordsFallback(niche, keywordCount, fallbackReason = '') {
+  const rawParts = String(niche || '')
+    .split(/[,;\r\n|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const translatedFull = await translateNicheToEnglish(rawParts.join(', '));
+  const enParts = translatedFull
+    .split(/[,;\r\n|]+/)
+    .map((s) => s.trim().replace(/^["'`]+|["'`]+$/g, ''))
+    .filter((s) => s.length >= 2);
+
+  const keywords = [];
+  const seen = new Set();
+  const addKw = (raw) => {
+    const cleaned = String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+    if (!cleaned || cleaned.length < 3 || cleaned.length > 72) return false;
+    if (seen.has(cleaned)) return false;
+    seen.add(cleaned);
+    keywords.push(cleaned);
+    return true;
+  };
+
+  // 1. Collect curated high-converting seeds matching each topic + translated phrases
+  const querySeeds = [];
+  const combinedText = `${niche} ${translatedFull}`;
+  for (const [re, boosts] of SG_NICHE_SEED_BOOST) {
+    if (re.test(combinedText)) {
+      for (const b of boosts) {
+        addKw(b);
+        querySeeds.push(b);
+      }
+    }
+  }
+  for (const part of enParts) {
+    if (/^[\x20-\x7E]+$/.test(part)) {
+      addKw(part);
+      querySeeds.push(part);
+    }
+  }
+
+  // 2. Pull live Singapore buyer-intent suggestions in parallel batches (cap ~18 queries so it finishes in ~1.2s)
+  const uniqueSeeds = [...new Set(querySeeds.map((s) => s.toLowerCase()))].slice(0, Math.min(24, Math.max(8, Math.ceil(keywordCount / 3))));
+  const CONC = 6;
+  let idx = 0;
+  async function suggestWorker() {
+    while (idx < uniqueSeeds.length && keywords.length < keywordCount) {
+      const s = uniqueSeeds[idx++];
+      const suggestions = await fetchGoogleSgSuggestions(s);
+      for (const sg of suggestions) {
+        if (keywords.length >= keywordCount) break;
+        addKw(sg);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONC, uniqueSeeds.length) }, () => suggestWorker()));
+
+  // 3. If user requested many keywords (e.g., 50-100), expand cleanly with high-converting buyer modifiers
+  if (keywords.length < keywordCount) {
+    const basePool = [...enParts, ...uniqueSeeds].filter((s) => s.length >= 3 && s.split(/\s+/).length <= 3);
+    for (const mod of ECOM_BUYER_MODIFIERS) {
+      for (const base of basePool) {
+        if (keywords.length >= keywordCount) break;
+        const candidate = base.toLowerCase().includes(mod) ? `${base} pro` : `${mod} ${base}`;
+        addKw(candidate);
+      }
+      if (keywords.length >= keywordCount) break;
+    }
+  }
+
+  if (!keywords.length) {
+    throw new Error(`Không thể tạo từ khóa cho ngách "${niche}". Hãy nhập chủ đề rõ hơn (VD: smart kitchen gadgets).`);
+  }
+  return {
+    keywords: keywords.slice(0, keywordCount),
+    model: 'builtin-sg-suggest',
+    base: 'local-builtin',
+    fallbackUsed: true,
+    fallbackReason,
+  };
+}
+
 /**
  * Step 1: Call Muse2API (`/v1/chat/completions`) to generate clean English Shopee SG keywords.
+ * Automatically falls back to the Built-in SG Smart Keyword Engine if Muse2API is not installed/offline.
  */
 async function runStep1MuseKeywords(db, niche, keywordCount) {
   const cfg = await getMuseApiConfig(db);
   const base = String(cfg.base_url || 'http://127.0.0.1:18610').replace(/\/+$/, '');
-  const auto = await ensureMuse2ApiRunning(base).catch(() => ({ ok: false }));
-  if (auto && auto.ok === false && auto.error) {
-    throw new Error(`Không thể tự khởi chạy Muse2API (${base}): ${auto.error}`);
+  const auto = await ensureMuse2ApiRunning(base).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+  if (auto && auto.ok === false) {
+    return generateSmartKeywordsFallback(niche, keywordCount, auto.error || 'Muse2API chưa chạy trên máy');
   }
   const model = cfg.model || 'muse-spark';
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
@@ -604,49 +777,53 @@ async function runStep1MuseKeywords(db, niche, keywordCount) {
     `Prefer practical products priced S$15–S$150 that earn good affiliate commission.\n` +
     `Output ONLY the numbered list (1. keyword), English only, 2-5 words per keyword, no intro, no explanation.`;
 
-  const resp = await fetch(`${base}/v1/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model,
-      stream: false,
-      messages: [
-        { role: 'system', content: 'You are a Shopee Singapore e-commerce keyword researcher. Output ONLY a clean numbered list of English search keywords.' },
-        { role: 'user', content: prompt },
-      ],
-    }),
-    signal: AbortSignal.timeout(45000),
-  });
+  try {
+    const resp = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [
+          { role: 'system', content: 'You are a Shopee Singapore e-commerce keyword researcher. Output ONLY a clean numbered list of English search keywords.' },
+          { role: 'user', content: prompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
 
-  if (!resp.ok) {
-    const errTxt = await resp.text().catch(() => '');
-    throw new Error(`Muse2API lỗi HTTP ${resp.status}: ${errTxt.slice(0, 160)}`);
-  }
-
-  const data = await resp.json();
-  const content = String(data?.choices?.[0]?.message?.content || '').trim();
-  const keywords = [];
-  const seen = new Set();
-  for (const line of content.split(/\r?\n/)) {
-    const cleaned = line
-      .trim()
-      .replace(/^\s*(?:\d+[.)\-:]|[-*•])\s*/, '')
-      .replace(/^["'`*]+|["'`*]+$/g, '')
-      .replace(/\s*\([^)]*\)\s*$/g, '')
-      .trim();
-    if (!cleaned || cleaned.length < 2 || cleaned.length > 90) continue;
-    const low = cleaned.toLowerCase();
-    if (!seen.has(low)) {
-      seen.add(low);
-      keywords.push(cleaned);
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      return generateSmartKeywordsFallback(niche, keywordCount, `Muse2API HTTP ${resp.status}: ${errTxt.slice(0, 80)}`);
     }
-    if (keywords.length >= keywordCount) break;
-  }
 
-  if (!keywords.length) {
-    throw new Error(`Muse2API không trả về từ khóa hợp lệ. Phản hồi thô: ${content.slice(0, 160)}`);
+    const data = await resp.json();
+    const content = String(data?.choices?.[0]?.message?.content || '').trim();
+    const keywords = [];
+    const seen = new Set();
+    for (const line of content.split(/\r?\n/)) {
+      const cleaned = line
+        .trim()
+        .replace(/^\s*(?:\d+[.)\-:]|[-*•])\s*/, '')
+        .replace(/^["'`*]+|["'`*]+$/g, '')
+        .replace(/\s*\([^)]*\)\s*$/g, '')
+        .trim();
+      if (!cleaned || cleaned.length < 2 || cleaned.length > 90) continue;
+      const low = cleaned.toLowerCase();
+      if (!seen.has(low)) {
+        seen.add(low);
+        keywords.push(cleaned);
+      }
+      if (keywords.length >= keywordCount) break;
+    }
+
+    if (!keywords.length) {
+      return generateSmartKeywordsFallback(niche, keywordCount, 'Muse2API không trả về danh sách từ khóa hợp lệ');
+    }
+    return { keywords, model, base, fallbackUsed: false };
+  } catch (err) {
+    return generateSmartKeywordsFallback(niche, keywordCount, String(err?.message || err));
   }
-  return { keywords, model, base };
 }
 
 /**
@@ -1168,10 +1345,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           ? `♻️ Bước 1 khôi phục ${keywords.length} từ khóa từ phiên dở (không cần gọi lại Muse).`
           : manualKeywords.length
           ? `✓ Bước 1 dùng ${keywords.length} từ khóa chỉ định sẵn.`
+          : s1OrManual.fallbackUsed
+          ? `⚡ Bước 1 xong (Bộ sinh từ khóa Shopee SG tích hợp — không cần Muse2API): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
           : `✓ Bước 1 xong (Muse API ${s1OrManual.model}): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`,
         'ok'
       );
-      setStepStatus(1, 'done', `${keywords.length} từ khóa`);
+      setStepStatus(1, 'done', `${keywords.length} từ khóa${s1OrManual.fallbackUsed ? ' (Tích hợp sẵn)' : ''}`);
       if (agentRun.stopRequested) throw new Error('Đã dừng theo yêu cầu người dùng.');
 
       // ---------------------------------------------------------------------

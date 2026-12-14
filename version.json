@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.1.0",
-  "build": 1,
-  "releasedAt": "2026-12-14T02:28:16.412Z",
-  "notes": "Bản Desktop App tự động cập nhật từ GitHub: AI Agent 5 bước, Auto-Checkpoint chống mất link, cào ảnh gom lô 6x8/8x10 + Cookie SG, Product UI Light Mode."
+  "version": "2.1.1",
+  "build": 2,
+  "releasedAt": "2026-12-14T02:37:29.828Z",
+  "notes": "Tu dong sinh tu khoa Shopee SG tich hop san (khong can cai Muse2API)"
 }
