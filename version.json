@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.2.0",
-  "build": 3,
-  "releasedAt": "2026-12-14T02:59:04.530Z",
-  "notes": "Tích hợp sẵn máy chủ Muse AI (/v1/chat/completions) ngay trong App + tự động điền API Muse & hỗ trợ team-preset.json khi mở trên máy khác."
+  "version": "2.2.1",
+  "build": 4,
+  "releasedAt": "2026-12-14T03:05:18.630Z",
+  "notes": "Sua loi cache 5 phut GitHub CDN: nhan ban moi ngay lap tuc sau 0 giay + tu khoi dong lai server cu"
 }

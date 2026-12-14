@@ -772,7 +772,10 @@ export async function startServer(opts = {}) {
         if (!safePath.startsWith(PUBLIC_DIR)) return sendJson(res, 403, { error: 'Forbidden' });
         if (fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
           const ext = path.extname(safePath).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          });
           fs.createReadStream(safePath).pipe(res);
           return;
         }

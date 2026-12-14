@@ -52,20 +52,22 @@ export function getLocalVersionInfo() {
   };
 }
 
+const DEFAULT_GITHUB_REPO = 'nvc241205-sudo/shopee-sg-hunter';
+
 export function getUpdaterConfig() {
   const cfg = readJsonSafe(CONFIG_FILE, {
-    repo: '',
+    repo: DEFAULT_GITHUB_REPO,
     branch: 'main',
     autoUpdateOnLaunch: true,
   });
   const envRepo = String(process.env.SHOPEE_HUNTER_GITHUB_REPO || '').trim();
-  const rawRepo = String(envRepo || cfg.repo || '').trim();
+  const rawRepo = String(envRepo || cfg.repo || DEFAULT_GITHUB_REPO).trim();
   const cleanRepo = rawRepo
     .replace(/^https?:\/\/github\.com\//i, '')
     .replace(/\.git$/i, '')
     .replace(/^\/+|\/+$/g, '');
   return {
-    repo: cleanRepo,
+    repo: cleanRepo || DEFAULT_GITHUB_REPO,
     branch: String(cfg.branch || 'main').trim() || 'main',
     autoUpdateOnLaunch: cfg.autoUpdateOnLaunch !== false,
   };
@@ -120,30 +122,54 @@ export async function checkForGitHubUpdate(timeoutMs = 7000) {
     };
   }
 
+  // Primary: GitHub Contents API (0-second freshness, bypasses Fastly 5-minute CDN cache on raw.githubusercontent.com!)
+  const apiUrl = `https://api.github.com/repos/${cfg.repo}/contents/version.json?ref=${encodeURIComponent(cfg.branch)}`;
   const rawUrl = `https://raw.githubusercontent.com/${cfg.repo}/${cfg.branch}/version.json?t=${Date.now()}`;
   const zipUrl = `https://codeload.github.com/${cfg.repo}/zip/refs/heads/${cfg.branch}`;
   try {
-    const resp = await fetch(rawUrl, {
-      headers: {
-        Accept: 'application/json',
-        'Cache-Control': 'no-cache',
-        'User-Agent': 'ShopeeSGHunter-AutoUpdater/2.1',
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!resp.ok) {
-      return {
-        ok: false,
-        configured: true,
-        repo: cfg.repo,
-        branch: cfg.branch,
-        current,
-        latest: null,
-        hasUpdate: false,
-        error: `Không đọc được version.json trên GitHub (HTTP ${resp.status}).`,
-      };
+    let remote = null;
+    let lastStatus = 0;
+
+    try {
+      const apiResp = await fetch(apiUrl, {
+        headers: {
+          Accept: 'application/vnd.github.raw+json',
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'ShopeeSGHunter-AutoUpdater/2.2',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      lastStatus = apiResp.status;
+      if (apiResp.ok) {
+        remote = await apiResp.json();
+      }
+    } catch (_) {}
+
+    // Fallback to raw.githubusercontent.com only if GitHub API was rate-limited or unreachable
+    if (!remote) {
+      const resp = await fetch(rawUrl, {
+        headers: {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'ShopeeSGHunter-AutoUpdater/2.2',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      lastStatus = resp.status;
+      if (!resp.ok) {
+        return {
+          ok: false,
+          configured: true,
+          repo: cfg.repo,
+          branch: cfg.branch,
+          current,
+          latest: null,
+          hasUpdate: false,
+          error: `Không đọc được version.json trên GitHub (HTTP ${lastStatus}).`,
+        };
+      }
+      remote = await resp.json();
     }
-    const remote = await resp.json();
     const latest = {
       name: String(remote.name || current.name),
       version: String(remote.version || ''),

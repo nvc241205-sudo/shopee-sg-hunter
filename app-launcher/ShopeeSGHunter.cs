@@ -91,11 +91,15 @@ namespace ShopeeSGHunterApp
                 RunAutoUpdater(nodeExe, appRoot, updaterScript, splash, out didUpdate, out updatedVersion);
             }
 
-            // 2. IF AN OLDER SERVER IS ALREADY RUNNING & WE JUST UPDATED, RESTART IT CLEANLY
-            bool serverAlive = IsServerHealthy(1200);
-            if (serverAlive && didUpdate)
+            // 2. IF AN OLDER SERVER IS ALREADY RUNNING & WE JUST UPDATED (OR DISK VERSION DIFFERS), RESTART IT CLEANLY
+            string healthBody = FetchServerHealthBody(1200);
+            bool serverAlive = !string.IsNullOrEmpty(healthBody);
+            string diskVersion = ReadDiskVersion(appRoot);
+            bool versionMismatch = serverAlive && !string.IsNullOrEmpty(diskVersion) && !healthBody.Contains("\"version\":\"" + diskVersion + "\"");
+            if (serverAlive && (didUpdate || versionMismatch))
             {
-                splash.SetStatus("Đã tải xong v" + updatedVersion + " — đang khởi động lại lõi App...");
+                string targetV = !string.IsNullOrEmpty(updatedVersion) ? updatedVersion : diskVersion;
+                splash.SetStatus("Đã tải xong v" + targetV + " — đang khởi động lại lõi App...");
                 TryShutdownRunningServer();
                 for (int i = 0; i < 16; i++)
                 {
@@ -235,7 +239,7 @@ namespace ShopeeSGHunterApp
             }
         }
 
-        private static bool IsServerHealthy(int timeoutMs)
+        private static string FetchServerHealthBody(int timeoutMs)
         {
             try
             {
@@ -245,13 +249,40 @@ namespace ShopeeSGHunterApp
                 req.ReadWriteTimeout = timeoutMs;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
-                    return (int)resp.StatusCode == 200;
+                    if ((int)resp.StatusCode != 200) return null;
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        return sr.ReadToEnd();
+                    }
                 }
             }
             catch
             {
-                return false;
+                return null;
             }
+        }
+
+        private static bool IsServerHealthy(int timeoutMs)
+        {
+            return !string.IsNullOrEmpty(FetchServerHealthBody(timeoutMs));
+        }
+
+        private static string ReadDiskVersion(string appRoot)
+        {
+            try
+            {
+                string vp = Path.Combine(appRoot, "version.json");
+                if (!File.Exists(vp)) return "";
+                string txt = File.ReadAllText(vp, Encoding.UTF8);
+                int idx = txt.IndexOf("\"version\"");
+                if (idx < 0) return "";
+                int colon = txt.IndexOf(':', idx);
+                int q1 = txt.IndexOf('"', colon + 1);
+                int q2 = txt.IndexOf('"', q1 + 1);
+                if (q1 > 0 && q2 > q1) return txt.Substring(q1 + 1, q2 - q1 - 1).Trim();
+            }
+            catch { }
+            return "";
         }
 
         private static void TryShutdownRunningServer()
