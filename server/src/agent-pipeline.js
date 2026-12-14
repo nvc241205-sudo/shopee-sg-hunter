@@ -177,9 +177,9 @@ function attachVideoScore(item) {
 }
 
 const SPEED_PRESET_THREADS = {
-  safe: { imgConcurrency: 4, imgBatchSize: 5, maxKwPartner: 4, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (4×5 lô + Cookie)' },
-  turbo: { imgConcurrency: 6, imgBatchSize: 8, maxKwPartner: 10, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (6×8 lô + Cookie)' },
-  max: { imgConcurrency: 8, imgBatchSize: 10, maxKwPartner: 16, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (8×10 lô + Cookie)' },
+  safe: { imgConcurrency: 6, imgBatchSize: 5, maxKwPartner: 4, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (6×5 lô + Cookie)' },
+  turbo: { imgConcurrency: 12, imgBatchSize: 8, maxKwPartner: 10, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (12×8 lô + Cookie)' },
+  max: { imgConcurrency: 20, imgBatchSize: 10, maxKwPartner: 16, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (20×10 lô + Cookie)' },
 };
 
 const GIFT_FAKE_REGEX = /not for sale|\[gwp\]|\bgwp\b|free gift|gift with purchase|do not buy|complimentary/i;
@@ -261,6 +261,7 @@ function getCheckpointSummary(wsId = 'default') {
     totalKwCount: keywords.length,
     savedAt: Number(cp.savedAt || 0),
     partialExcelPath: String(cp.partialExcelPath || ''),
+    pausedReason: String(cp.pausedReason || ''),
   };
 }
 
@@ -1042,9 +1043,9 @@ async function sleepInterruptible(ms, shouldStop = null) {
  * Step 4 helper: Fetch images & detailed description for 1 product URL via batch-analyze-images API (`delay: 0`, with user cookie).
  * Automatically backs off 3s/6s/10s on brief network drops so Wi-Fi hiccups don't lose items.
  */
-async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 2, shouldStop = null) {
+async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, shouldStop = null) {
   let lastErr = '';
-  const netBackoffs = [3000, 6000, 10000];
+  const netBackoffs = [2500, 5000];
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
     if (shouldStop && shouldStop()) break;
     let isNetErr = false;
@@ -1053,7 +1054,7 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 2, sho
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ urls: [url], cookie: cookieStr || '', delay: 0 }),
-        signal: AbortSignal.timeout(28000),
+        signal: AbortSignal.timeout(18000),
       });
       const data = await resp.json().catch(() => null);
       const first = Array.isArray(data?.results) ? data.results[0] : null;
@@ -1065,7 +1066,7 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 2, sho
       isNetErr = NETWORK_DROP_RE.test(lastErr);
     }
     if (attempt <= maxRetries) {
-      const waitMs = isNetErr ? netBackoffs[Math.min(attempt - 1, netBackoffs.length - 1)] : 700 * attempt;
+      const waitMs = isNetErr ? netBackoffs[Math.min(attempt - 1, netBackoffs.length - 1)] : 500 * attempt;
       await sleepInterruptible(waitMs, shouldStop);
     }
   }
@@ -1073,24 +1074,25 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 2, sho
 }
 
 /**
- * Step 4 BATCH helper: Sends 4–10 URLs per HTTP request using user's SG cookie (empirically 185+ SP/phút, 100% ok, zero overload stalls).
- * Returns a Map<url, assetResult>. Retries automatically on brief network drops (3s → 6s → 10s), then falls back per missing URL.
+ * Step 4 BATCH helper: Sends 1–15 URLs per HTTP request using user's SG cookie (rotated across workers).
+ * Returns a Map<url, assetResult>. Retries automatically on brief network drops, and runs any missing-URL
+ * fallback IN PARALLEL (never sequential!) so a failing cookie never stalls Step 4 to 1 SP/phút.
  */
 async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx = 0, shouldStop = null) {
   const out = new Map();
   if (!urls.length) return out;
   const cookies = Array.isArray(cookieList) && cookieList.length ? cookieList : [''];
   const primaryCookie = cookies[workerIdx % cookies.length] || '';
-  const netBackoffs = [3000, 6000, 10000];
+  const netBackoffs = [2500, 5000];
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     if (shouldStop && shouldStop()) return out;
     try {
       const resp = await fetch(IMAGE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ urls, cookie: primaryCookie, delay: 0 }),
-        signal: AbortSignal.timeout(38000),
+        signal: AbortSignal.timeout(26000),
       });
       const data = await resp.json().catch(() => null);
       const results = Array.isArray(data?.results) ? data.results : [];
@@ -1103,7 +1105,7 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
       break;
     } catch (e) {
       const msg = String(e?.message || e);
-      if (NETWORK_DROP_RE.test(msg) && attempt < 3) {
+      if (NETWORK_DROP_RE.test(msg) && attempt < 2) {
         await sleepInterruptible(netBackoffs[attempt - 1], shouldStop);
         continue;
       }
@@ -1111,14 +1113,19 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
     }
   }
 
-  // Quick single-URL fallback only for items missing/failed from the batch
+  // Parallel fast fallback for missing URLs (rotates to alternate cookie — never blocks sequentially!)
   const missing = urls.filter((u) => !out.has(u));
   if (missing.length > 0 && !(shouldStop && shouldStop())) {
-    const fallbackCookie = cookies[(workerIdx + 1) % cookies.length] || primaryCookie;
-    for (const u of missing) {
-      if (shouldStop && shouldStop()) break;
-      const single = await fetchSingleProductAssets(u, fallbackCookie, 2, shouldStop);
-      out.set(u, single);
+    const altCookie = cookies[(workerIdx + 1) % cookies.length] || primaryCookie;
+    const settled = await Promise.all(
+      missing.map(async (u, idx) => {
+        const ck = idx % 2 === 0 ? altCookie : cookies[(workerIdx + 2) % cookies.length] || '';
+        const single = await fetchSingleProductAssets(u, ck, 1, shouldStop);
+        return [u, single];
+      })
+    );
+    for (const [u, res] of settled) {
+      out.set(u, res);
     }
   }
   return out;
@@ -1224,6 +1231,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     : SPEED_PRESET_THREADS[savedCfg.speedPreset]
     ? savedCfg.speedPreset
     : 'turbo';
+  const rawImgThreads = Number(opts.img_concurrency ?? opts.imgConcurrency ?? savedCfg.imgConcurrency ?? 0);
+  const customImgConcurrency =
+    Number.isFinite(rawImgThreads) && rawImgThreads >= 1 ? Math.min(64, Math.max(1, Math.floor(rawImgThreads))) : 0;
+  const rawImgBatch = Number(opts.img_batch_size ?? opts.imgBatchSize ?? savedCfg.imgBatchSize ?? 0);
+  const customImgBatchSize =
+    Number.isFinite(rawImgBatch) && rawImgBatch >= 1 ? Math.min(15, Math.max(1, Math.floor(rawImgBatch))) : 0;
   const engineMode = ['auto', 'openapi', 'partner_api', 'affiliate_cookie'].includes(opts.engine_mode || opts.engineMode)
     ? opts.engine_mode || opts.engineMode
     : savedCfg.engineMode || 'auto';
@@ -1251,6 +1264,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     sheetName,
     pushToKho,
     speedPreset,
+    imgConcurrency: customImgConcurrency,
+    imgBatchSize: customImgBatchSize,
     engineMode,
     useAssetCache,
     cleanDesc,
@@ -1357,7 +1372,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       // CHUẨN BỊ ĐỘNG CƠ TĂNG TỐC CHO STREAMING BƯỚC 2 + BƯỚC 3 + BƯỚC 4
       // ---------------------------------------------------------------------
       const enginePlan = resolveShopeeEngineAndConcurrency(resCfg, engineMode, speedPreset);
-      const { engineUsed, crawlCookies, rawAffCookies, kwConcurrency, imgConcurrency, imgBatchSize } = enginePlan;
+      const { engineUsed, crawlCookies, rawAffCookies, kwConcurrency } = enginePlan;
+      const imgConcurrency = customImgConcurrency || enginePlan.imgConcurrency;
+      const imgBatchSize = customImgBatchSize || enginePlan.imgBatchSize;
       // Extract clean cookie headers (strip `| proxy` suffix) to rotate on the image API for zero-timeout speed!
       const imgCookiePool = [...crawlCookies, ...rawAffCookies]
         .map((line) => String(line || '').split('|')[0].trim())
@@ -1434,6 +1451,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       let itemsSinceCheckpoint = 0;
       let lastPartialSavedCount = enriched.length;
       let lastPartialPath = String(resumeCp?.partialExcelPath || '');
+      let pausedReason = '';
+      let consecutive418Count = 0;
 
       writePartialExcelSafe = () => {
         if (!enriched.length) return '';
@@ -1508,6 +1527,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           completedItems: enriched,
           pendingProducts: pendingSnap,
           partialExcelPath: lastPartialPath,
+          pausedReason,
           savedAt: Date.now(),
           config: runConfigSnapshot,
         });
@@ -1710,6 +1730,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           logAgent(`  [B2 ${displayNum}/${keywords.length}] Cào "${kw}" (${engineUsed}, luồng #${workerIdx + 1})...`, 'info');
           let items = [];
           let netFailed = false;
+          let hit418Gate = false;
           try {
             items = await fetchOneKeywordProducts({
               engineUsed,
@@ -1723,13 +1744,33 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               agentRun,
               logAgent,
             });
+            consecutive418Count = 0;
           } catch (err) {
             const msg = String(err?.message || err);
             netFailed = NETWORK_DROP_RE.test(msg);
-            logAgent(`  ⚠️ Lỗi khi tìm "${kw}": ${msg} (${netFailed ? 'giữ lại trong checkpoint để chạy lại' : 'tiếp tục từ khóa kế'})`, 'warn');
+            hit418Gate = /gate\s*418|http\s*418|418\s+ở\s+sg|captcha/i.test(msg);
+            if (hit418Gate) {
+              consecutive418Count++;
+              logAgent(
+                `  ⚠️ Lỗi khi tìm "${kw}": ${msg} (giữ lại trong checkpoint · 418 liên tiếp ${consecutive418Count}/2)`,
+                'warn'
+              );
+              if (consecutive418Count >= 2 && !pausedReason) {
+                pausedReason = 'shopee_418';
+                agentRun.stopRequested = true;
+                stopProducingEarly = true;
+                logAgent(
+                  '🛑 Phát hiện Shopee SG gate 418 liên tiếp trên tất cả nick → tự động tạm dừng & lưu Checkpoint! Hãy bấm "🔑 Làm mới Cookie SG" để tự xác minh rồi bấm "▶ Tiếp tục cào nốt".',
+                  'err'
+                );
+                break;
+              }
+            } else {
+              logAgent(`  ⚠️ Lỗi khi tìm "${kw}": ${msg} (${netFailed ? 'giữ lại trong checkpoint để chạy lại' : 'tiếp tục từ khóa kế'})`, 'warn');
+            }
           }
 
-          if (!agentRun.stopRequested && !netFailed) {
+          if (!agentRun.stopRequested && !netFailed && !hit418Gate) {
             doneKeywords.add(kw);
           }
           kwDoneCount = doneKeywords.size;
@@ -1815,7 +1856,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       step2Done = true;
       notifyAssetWorkers();
 
-      if (agentRun.stopRequested) throw new Error('Đã dừng theo yêu cầu người dùng.');
+      if (agentRun.stopRequested) {
+        if (pausedReason === 'shopee_418') {
+          throw new Error('Đã tự tạm dừng do Shopee SG gate 418 — bấm "🔑 Làm mới Cookie SG" để tự xác minh rồi bấm "▶ Tiếp tục cào nốt".');
+        }
+        throw new Error('Đã dừng theo yêu cầu người dùng.');
+      }
       if (!rawCount && !enriched.length && !assetQueue.length) {
         throw new Error('Bước 2 không tìm được sản phẩm có hoa hồng nào trên Shopee SG.');
       }
@@ -1831,7 +1877,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       // Wait for all concurrent Step 4 workers to drain remaining queue
       await step4PromiseRef;
-      if (agentRun.stopRequested) throw new Error('Đã dừng theo yêu cầu người dùng.');
+      if (agentRun.stopRequested) {
+        if (pausedReason === 'shopee_418') {
+          throw new Error('Đã tự tạm dừng do Shopee SG gate 418 — bấm "🔑 Làm mới Cookie SG" để tự xác minh rồi bấm "▶ Tiếp tục cào nốt".');
+        }
+        throw new Error('Đã dừng theo yêu cầu người dùng.');
+      }
 
       // Persist newly fetched asset cache in 1 fast batch (for instant 0ms hits on future runs)
       await flushPendingCache();

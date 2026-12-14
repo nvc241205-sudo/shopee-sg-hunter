@@ -5039,13 +5039,25 @@
     });
   });
 
+  const SPEED_CHIP_DEFAULTS = {
+    safe: { threads: 6, batch: 5 },
+    turbo: { threads: 12, batch: 8 },
+    max: { threads: 20, batch: 10 },
+  };
+
   document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const mode = btn.dataset.speedMode || 'turbo';
       const sel = document.getElementById('agSpeedPreset');
       if (sel) {
-        sel.value = btn.dataset.speedMode || 'turbo';
+        sel.value = mode;
         sel.dataset.userTouched = '1';
       }
+      const def = SPEED_CHIP_DEFAULTS[mode];
+      const thrEl = document.getElementById('agImgThreads');
+      const batEl = document.getElementById('agImgBatchSize');
+      if (def && thrEl) { thrEl.value = String(def.threads); thrEl.dataset.userTouched = '1'; }
+      if (def && batEl) { batEl.value = String(def.batch); batEl.dataset.userTouched = '1'; }
       syncStyleguideChips();
     });
   });
@@ -5085,6 +5097,9 @@
       setIfEmptyOrBoot('agOutputDir', cfg.outputDir || 'd:\\shopee-video-pipeline\\data');
       setIfEmptyOrBoot('agImagesMode', cfg.imagesMode || 'first');
       setIfEmptyOrBoot('agSpeedPreset', cfg.speedPreset || 'turbo');
+      const defSpd = SPEED_CHIP_DEFAULTS[cfg.speedPreset || 'turbo'] || SPEED_CHIP_DEFAULTS.turbo;
+      setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
+      setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
       const uc = document.getElementById('agUseCacheChk');
       if (uc && !uc.dataset.userTouched) uc.checked = cfg.useAssetCache !== false;
@@ -5119,19 +5134,26 @@
       if (showBanner) {
         const txtEl = document.getElementById('agResumeBannerText');
         const expBtn = document.getElementById('btnAgExportCheckpoint');
+        const refCookieBtn = document.getElementById('btnAgRefreshShopeeCookie');
         const completedCnt = Number(cp.completedCount || 0);
         const pendingCnt = Number(cp.pendingCount || 0);
         const remKw = Number(cp.remainingKwCount || 0);
         const totalKw = Number(cp.totalKwCount || 0);
+        const is418 = cp.pausedReason === 'shopee_418';
         const savedStr = cp.savedAt ? ` (lưu lúc ${new Date(cp.savedAt).toLocaleTimeString('vi-VN')})` : '';
         if (txtEl) {
           const parts = [
-            `<strong>Phiên cào dở "${esc(cp.niche || 'Shopee SG')}"</strong>${esc(savedStr)}:`,
+            is418
+              ? `<strong>⚠️ Tạm dừng do Shopee gate 418 — "${esc(cp.niche || 'Shopee SG')}"</strong>${esc(savedStr)}:`
+              : `<strong>Phiên cào dở "${esc(cp.niche || 'Shopee SG')}"</strong>${esc(savedStr)}:`,
             `đã giữ an toàn <strong>${completedCnt.toLocaleString()} SP có ảnh</strong>`,
           ];
           if (pendingCnt > 0) parts.push(`còn <strong>${pendingCnt.toLocaleString()} SP</strong> chờ cào ảnh`);
           if (remKw > 0) parts.push(`<strong>${remKw}/${totalKw}</strong> từ khóa chưa xong`);
           txtEl.innerHTML = parts.join(' · ');
+        }
+        if (refCookieBtn) {
+          refCookieBtn.classList.toggle('hidden', !is418);
         }
         if (expBtn) {
           expBtn.classList.toggle('hidden', completedCnt <= 0);
@@ -5279,7 +5301,7 @@
     }, 1500);
   }
 
-  ['agNicheInput', 'agKwCount', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
+  ['agNicheInput', 'agKwCount', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', (e) => {
       e.currentTarget.dataset.userTouched = '1';
     });
@@ -5315,6 +5337,8 @@
       output_dir: document.getElementById('agOutputDir')?.value.trim(),
       images_mode: document.getElementById('agImagesMode')?.value || 'first',
       speed_preset: document.getElementById('agSpeedPreset')?.value || 'turbo',
+      img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 12)),
+      img_batch_size: Math.min(15, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 8)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',
       use_asset_cache: document.getElementById('agUseCacheChk')?.checked !== false,
       clean_desc: document.getElementById('agCleanDescChk')?.checked !== false,
@@ -5694,6 +5718,81 @@
       if (btn) btn.disabled = false;
     }
   });
+
+  // --- HUMAN-IN-THE-LOOP SHOPEE SG COOKIE SYNC (AFTER USER VERIFIES / SOLVES CAPTCHA) ---
+  let shopeeVerifyPoller = null;
+
+  function renderShopeeVerifyUi(st) {
+    if (!st) return;
+    const capBtnTab2 = document.getElementById('btnCaptureShopeeVerify');
+    const capBtnTab1 = document.getElementById('btnAgCaptureShopeeCookie');
+    const msgEl = document.getElementById('shopeeVerifyStatusMsg');
+    const isOpen = Boolean(st.open);
+    if (capBtnTab2) capBtnTab2.classList.toggle('hidden', !isOpen);
+    if (capBtnTab1) capBtnTab1.classList.toggle('hidden', !isOpen);
+    if (msgEl && st.note) {
+      msgEl.textContent = st.note;
+      msgEl.className = `status-msg ${st.captured ? 'text-green' : isOpen ? 'text-blue' : 'muted'}`;
+    }
+    if (st.captured) {
+      loadCommissionResources(false);
+    }
+    if (!isOpen && shopeeVerifyPoller) {
+      clearInterval(shopeeVerifyPoller);
+      shopeeVerifyPoller = null;
+    }
+  }
+
+  async function triggerOpenShopeeVerify() {
+    const msgEl = document.getElementById('shopeeVerifyStatusMsg');
+    try {
+      const res = await api('/api/commission/cookies/open-verify', {
+        method: 'POST',
+        body: JSON.stringify({ pool: 'storefront' }),
+      });
+      renderShopeeVerifyUi(res.status);
+      if (shopeeVerifyPoller) clearInterval(shopeeVerifyPoller);
+      shopeeVerifyPoller = setInterval(async () => {
+        try {
+          const pollRes = await api('/api/commission/cookies/verify-status');
+          renderShopeeVerifyUi(pollRes.status);
+        } catch (_) {}
+      }, 2000);
+    } catch (e) {
+      if (msgEl) {
+        msgEl.textContent = '✕ ' + e.message;
+        msgEl.className = 'status-msg text-red';
+      } else {
+        showModal('Không mở được cửa sổ xác minh Shopee.sg', `<p class="text-red">${esc(e.message)}</p>`);
+      }
+    }
+  }
+
+  async function triggerCaptureShopeeCookie() {
+    const msgEl = document.getElementById('shopeeVerifyStatusMsg');
+    try {
+      const res = await api('/api/commission/cookies/capture-now', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      renderShopeeVerifyUi(res.status);
+      if (res.status?.note) {
+        setUiAlert('agStatusAlert', 'success', res.status.note);
+      }
+    } catch (e) {
+      if (msgEl) {
+        msgEl.textContent = '✕ ' + e.message;
+        msgEl.className = 'status-msg text-red';
+      } else {
+        showModal('Chưa hút được Cookie Shopee.sg', `<p class="text-red">${esc(e.message)}</p>`);
+      }
+    }
+  }
+
+  document.getElementById('btnOpenShopeeVerify')?.addEventListener('click', triggerOpenShopeeVerify);
+  document.getElementById('btnCaptureShopeeVerify')?.addEventListener('click', triggerCaptureShopeeCookie);
+  document.getElementById('btnAgRefreshShopeeCookie')?.addEventListener('click', triggerOpenShopeeVerify);
+  document.getElementById('btnAgCaptureShopeeCookie')?.addEventListener('click', triggerCaptureShopeeCookie);
 
   document.getElementById('btnAgentDownloadXlsx')?.addEventListener('click', () => {
     const p = appendWsParam(new URLSearchParams());

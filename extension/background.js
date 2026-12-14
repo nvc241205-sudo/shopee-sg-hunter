@@ -187,6 +187,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'PUSH_SHOPEE_COOKIE_NOW') {
+    pushCurrentShopeeCookiesToApp(msg.pool || 'storefront')
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
+    return true;
+  }
+
   if (msg.type === 'QUICK_PUSH_CAPTURED') {
     (async () => {
       try {
@@ -936,6 +943,56 @@ async function tickWorker() {
     workerRuntime.busy = false;
   }
 }
+
+// ============================================================================
+// HUMAN-IN-THE-LOOP SHOPEE SG COOKIE SYNC (READS HTTPONLY COOKIES VIA chrome.cookies)
+// ============================================================================
+const lastCookiePushByUser = new Map();
+const tabsSawChallenge = new Set();
+
+async function pushCurrentShopeeCookiesToApp(pool = 'storefront') {
+  const cfg = await getConfig();
+  if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') {
+    throw new Error('Extension chưa có quyền cookies (hãy tải lại Extension).');
+  }
+  const cookies = await chrome.cookies.getAll({ domain: 'shopee.sg' });
+  if (!cookies || !cookies.length) {
+    throw new Error('Không tìm thấy Cookie shopee.sg nào trong trình duyệt này.');
+  }
+  const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  const hasSession = cookies.some((c) => c.name === 'SPC_ST' || c.name === 'csrftoken');
+  if (!hasSession) {
+    throw new Error('Chưa thấy phiên đăng nhập shopee.sg (SPC_ST / csrftoken). Hãy đăng nhập shopee.sg trước.');
+  }
+  const out = await serverFetch(cfg, '/api/commission/cookies/push-live', 'POST', {
+    cookie_header: header,
+    pool,
+  });
+  workerRuntime.note = `🍪 Đã đồng bộ Cookie SPC_U=${out.spcU || ''} (Tổng: ${out.totalCount || 0})`;
+  return out;
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  const url = String(changeInfo.url || tab?.url || '');
+  if (!/^https:\/\/(?:www\.|affiliate\.)?shopee\.sg/i.test(url)) return;
+  if (/\/verify|\/buyer\/login|captcha|security/i.test(url)) {
+    tabsSawChallenge.add(tabId);
+    return;
+  }
+  if (changeInfo.status !== 'complete') return;
+  if (!tabsSawChallenge.has(tabId)) return;
+  tabsSawChallenge.delete(tabId);
+
+  try {
+    const cfg = await getConfig();
+    if (cfg.autoPushCookie === false) return;
+    const now = Date.now();
+    const last = lastCookiePushByUser.get('auto') || 0;
+    if (now - last < 30000) return;
+    lastCookiePushByUser.set('auto', now);
+    await pushCurrentShopeeCookiesToApp(/affiliate\.shopee\.sg/i.test(url) ? 'affiliate' : 'storefront');
+  } catch (_) {}
+});
 
 chrome.alarms.create('sg-worker-tick', { periodInMinutes: 0.25 });
 chrome.alarms.onAlarm.addListener((alarm) => {

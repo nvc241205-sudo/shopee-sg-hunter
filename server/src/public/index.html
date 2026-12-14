@@ -98,6 +98,8 @@
           Phát hiện phiên cào dở đã được lưu tự động.
         </div>
         <div class="btn-group" style="margin-left:auto;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnAgRefreshShopeeCookie" class="btn btn-ghost btn-sm hidden">🔑 Làm mới Cookie SG</button>
+          <button type="button" id="btnAgCaptureShopeeCookie" class="btn btn-primary btn-sm hidden">📥 Hút Cookie vừa xác minh</button>
           <button type="button" id="btnAgResumeCheckpoint" class="btn btn-primary btn-sm">▶ Tiếp tục cào nốt</button>
           <button type="button" id="btnAgExportCheckpoint" class="btn btn-ghost btn-sm">📥 Xuất SP đã cào được</button>
           <button type="button" id="btnAgDiscardCheckpoint" class="btn btn-ghost btn-sm">✕ Bỏ phiên dở</button>
@@ -208,15 +210,25 @@
           <div class="ui-chip-section">
             <span class="ui-chip-label">Chế độ tốc độ</span>
             <div class="ui-chip-group" id="agSpeedModeChips" role="radiogroup" aria-label="Chế độ tốc độ">
-              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 6×8 lô + Cookie</button>
-              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 8×10 lô</button>
-              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 4×5 lô</button>
+              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 12×8 lô</button>
+              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 20×10 lô</button>
+              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 6×5 lô</button>
             </div>
             <select id="agSpeedPreset" class="hidden" aria-hidden="true">
-              <option value="turbo" selected>Turbo (24 luồng + Gối đầu)</option>
-              <option value="max">Siêu tốc Max (36 luồng)</option>
-              <option value="safe">An toàn (12 luồng)</option>
+              <option value="turbo" selected>Turbo (12×8 lô + Cookie)</option>
+              <option value="max">Siêu tốc Max (20×10 lô)</option>
+              <option value="safe">An toàn (6×5 lô)</option>
             </select>
+          </div>
+
+          <div class="ui-chip-section" style="gap:6px;">
+            <span class="ui-chip-label">Luồng check ảnh</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input type="number" id="agImgThreads" min="1" max="64" value="12" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API lấy ảnh &amp; mô tả song song (tối đa 64 luồng)" />
+              <span class="muted" style="font-size:11.5px;">luồng ×</span>
+              <input type="number" id="agImgBatchSize" min="1" max="15" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (1–15 SP/lô)" />
+              <span class="muted" style="font-size:11.5px;">SP/lô</span>
+            </div>
           </div>
 
           <div style="display:flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap;">
@@ -474,11 +486,14 @@
               </div>
               <div class="btn-group">
                 <button id="btnSaveAffPool" class="btn btn-primary btn-sm">Lưu Bể Cookie</button>
+                <button type="button" id="btnOpenShopeeVerify" class="btn btn-ghost btn-sm" title="Mở cửa sổ Shopee.sg để bạn tự đăng nhập / giải xác minh, sau đó App tự hút toàn bộ Cookie mới nhất vào đúng nick">🔑 Mở Shopee.sg tự cập nhật Cookie</button>
+                <button type="button" id="btnCaptureShopeeVerify" class="btn btn-primary btn-sm hidden">📥 Hút Cookie vừa xác minh</button>
                 <button id="btnCheckLiveAffCookie" class="btn btn-ghost btn-sm">Check Live Cookie Affiliate</button>
                 <button id="btnDedupAffPool" class="btn btn-ghost btn-sm">Lọc trùng</button>
                 <button id="btnClearAffPool" class="btn btn-ghost btn-sm">Xoá</button>
               </div>
               <div id="affPoolStatusMsg" class="status-msg"></div>
+              <div id="shopeeVerifyStatusMsg" class="status-msg"></div>
             </div>
           </div>
         </div>

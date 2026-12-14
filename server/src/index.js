@@ -93,6 +93,10 @@ import {
   stopCommissionRun,
 } from './commission-engine.js';
 import {
+  pushLiveShopeeCookieToDb,
+  shopeeVerifyManager,
+} from './shopee-cookie-sync.js';
+import {
   getAgentPipelineConfig,
   saveAgentPipelineConfig,
   getAgentPipelineState,
@@ -1095,6 +1099,50 @@ export async function startServer(opts = {}) {
         const body = await readJsonBody(req);
         const report = await checkLiveAffiliateCookiePool(body.affiliatePoolText || '');
         return sendJson(res, 200, { ok: true, ...report });
+      }
+
+      // 1-Click Live Cookie Sync (from Chrome Extension or Built-in Shopee Verification Window)
+      if (req.method === 'POST' && pathname === '/api/commission/cookies/push-live') {
+        const body = await readJsonBody(req);
+        try {
+          const out = await pushLiveShopeeCookieToDb(db, {
+            cookieHeader: body.cookie_header || body.cookie || '',
+            proxy: body.proxy || '',
+            pool: body.pool || 'storefront',
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/commission/cookies/open-verify') {
+        const body = await readJsonBody(req);
+        try {
+          const st = await shopeeVerifyManager.openVerifyWindow({
+            db,
+            dataDir,
+            proxy: body.proxy || '',
+            pool: body.pool || 'storefront',
+            targetUrl: body.target_url || 'https://shopee.sg/search?keyword=organizer',
+          });
+          return sendJson(res, 200, { ok: true, status: st });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/commission/cookies/verify-status') {
+        return sendJson(res, 200, { ok: true, status: shopeeVerifyManager.getStatus() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/commission/cookies/capture-now') {
+        try {
+          const out = await shopeeVerifyManager.captureNow(db, { closeAfter: true });
+          return sendJson(res, 200, { ok: true, status: out, saved: out.saved });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/commission/ping-proxies') {
