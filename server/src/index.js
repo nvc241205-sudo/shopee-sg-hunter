@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { gzipSync, createGzip } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createDatabase } from './db.js';
 import { SG_META, COMMISSION_CACHE_TTL_MS, WORKER_OFFLINE_MS } from './constants.js';
@@ -162,10 +163,31 @@ const CORS_HEADERS = {
   'Access-Control-Expose-Headers': 'Mcp-Session-Id',
 };
 
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.json', '.svg']);
+const GZIP_MIN_BYTES = 2048;
+
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String(req?.headers?.['accept-encoding'] || ''));
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
-  const body = JSON.stringify(data);
+  const body = Buffer.from(JSON.stringify(data), 'utf8');
+  if (body.length >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+    const compressed = gzipSync(body, { level: 6 });
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Encoding': 'gzip',
+      'Content-Length': compressed.length,
+      Vary: 'Accept-Encoding',
+      ...CORS_HEADERS,
+      ...extraHeaders,
+    });
+    res.end(compressed);
+    return;
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
     ...CORS_HEADERS,
     ...extraHeaders,
   });
@@ -507,8 +529,9 @@ export async function startServer(opts = {}) {
       // AUTONOMOUS 5-STEP AI AGENT PIPELINE (MUSE -> SHOPEE -> >1 USD -> ASSETS -> EXCEL VIDEO)
       // ======================================================================
       if (req.method === 'GET' && pathname === '/api/agent/pipeline/state') {
+        const lite = urlObj.searchParams.get('lite') === '1';
         const config = await getAgentPipelineConfig(db, workspaceId);
-        return sendJson(res, 200, { ok: true, config, state: getAgentPipelineState(workspaceId) });
+        return sendJson(res, 200, { ok: true, config, state: getAgentPipelineState(workspaceId, { lite }) });
       }
 
       if (req.method === 'POST' && pathname === '/api/agent/pipeline/run') {
@@ -784,14 +807,25 @@ export async function startServer(opts = {}) {
         const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         const safePath = path.normalize(path.join(PUBLIC_DIR, relPath));
         if (!safePath.startsWith(PUBLIC_DIR)) return sendJson(res, 403, { error: 'Forbidden' });
-        if (fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
-          const ext = path.extname(safePath).toLowerCase();
-          res.writeHead(200, {
-            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-            'Cache-Control': 'no-store, no-cache, must-revalidate',
-          });
-          fs.createReadStream(safePath).pipe(res);
-          return;
+        if (fs.existsSync(safePath)) {
+          const stat = fs.statSync(safePath);
+          if (stat.isFile()) {
+            const ext = path.extname(safePath).toLowerCase();
+            const useGzip = stat.size >= GZIP_MIN_BYTES && COMPRESSIBLE_EXTS.has(ext) && acceptsGzip(req);
+            const headers = {
+              'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+              ...(useGzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : { 'Content-Length': stat.size }),
+            };
+            res.writeHead(200, headers);
+            const stream = fs.createReadStream(safePath);
+            if (useGzip) {
+              stream.pipe(createGzip({ level: 6 })).pipe(res);
+            } else {
+              stream.pipe(res);
+            }
+            return;
+          }
         }
         return sendJson(res, 404, { error: 'Not found' });
       }

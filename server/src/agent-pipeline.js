@@ -201,6 +201,36 @@ function getWorkspacePaths(wsId = 'default') {
   };
 }
 
+const checkpointSummaryCache = new Map(); // wsKey -> summary object (0ms RAM hit)
+const checkpointWriteChains = new Map(); // wsKey -> serialized async write promise chain
+
+function buildCheckpointSummaryFromObject(cp) {
+  if (!cp || typeof cp !== 'object') return { exists: false };
+  const keywords = Array.isArray(cp.keywords) ? cp.keywords : [];
+  const doneKeywords = Array.isArray(cp.doneKeywords) ? cp.doneKeywords : [];
+  const remainingKeywords = Array.isArray(cp.remainingKeywords)
+    ? cp.remainingKeywords
+    : keywords.filter((k) => !doneKeywords.includes(k));
+  const completedItems = Array.isArray(cp.completedItems) ? cp.completedItems : [];
+  const pendingProducts = Array.isArray(cp.pendingProducts) ? cp.pendingProducts : [];
+  if (!completedItems.length && !pendingProducts.length && !remainingKeywords.length) {
+    return { exists: false };
+  }
+  return {
+    exists: true,
+    runId: String(cp.runId || ''),
+    niche: String(cp.niche || ''),
+    completedCount: completedItems.length,
+    pendingCount: pendingProducts.length,
+    doneKwCount: doneKeywords.length,
+    remainingKwCount: remainingKeywords.length,
+    totalKwCount: keywords.length,
+    savedAt: Number(cp.savedAt || 0),
+    partialExcelPath: String(cp.partialExcelPath || ''),
+    pausedReason: String(cp.pausedReason || ''),
+  };
+}
+
 function readCheckpointFile(wsId = 'default') {
   const wsPaths = getWorkspacePaths(wsId);
   try {
@@ -225,14 +255,35 @@ function writeCheckpointAtomic(wsPaths, data) {
     const tmpPath = `${wsPaths.checkpointFile}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(data), 'utf8');
     fs.renameSync(tmpPath, wsPaths.checkpointFile);
+    checkpointSummaryCache.set(wsPaths.key, buildCheckpointSummaryFromObject(data));
     return true;
   } catch (_) {
     return false;
   }
 }
 
+function writeCheckpointAtomicAsync(wsPaths, data) {
+  // Update in-memory summary immediately so live polls reflect progress without disk I/O
+  checkpointSummaryCache.set(wsPaths.key, buildCheckpointSummaryFromObject(data));
+  const payload = JSON.stringify(data);
+  const prev = checkpointWriteChains.get(wsPaths.key) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      await fs.promises.mkdir(path.dirname(wsPaths.checkpointFile), { recursive: true });
+      const tmpPath = `${wsPaths.checkpointFile}.tmp`;
+      await fs.promises.writeFile(tmpPath, payload, 'utf8');
+      await fs.promises.rename(tmpPath, wsPaths.checkpointFile);
+      return true;
+    })
+    .catch(() => false);
+  checkpointWriteChains.set(wsPaths.key, next);
+  return next;
+}
+
 function deleteCheckpointFile(wsId = 'default') {
   const wsPaths = getWorkspacePaths(wsId);
+  checkpointSummaryCache.set(wsPaths.key, { exists: false });
   for (const p of [wsPaths.checkpointFile, `${wsPaths.checkpointFile}.tmp`]) {
     try {
       if (fs.existsSync(p)) fs.unlinkSync(p);
@@ -241,28 +292,13 @@ function deleteCheckpointFile(wsId = 'default') {
 }
 
 function getCheckpointSummary(wsId = 'default') {
-  const cp = readCheckpointFile(wsId);
-  if (!cp) return { exists: false };
-  const keywords = Array.isArray(cp.keywords) ? cp.keywords : [];
-  const doneKeywords = Array.isArray(cp.doneKeywords) ? cp.doneKeywords : [];
-  const remainingKeywords = Array.isArray(cp.remainingKeywords)
-    ? cp.remainingKeywords
-    : keywords.filter((k) => !doneKeywords.includes(k));
-  const completedItems = Array.isArray(cp.completedItems) ? cp.completedItems : [];
-  const pendingProducts = Array.isArray(cp.pendingProducts) ? cp.pendingProducts : [];
-  return {
-    exists: true,
-    runId: String(cp.runId || ''),
-    niche: String(cp.niche || ''),
-    completedCount: completedItems.length,
-    pendingCount: pendingProducts.length,
-    doneKwCount: doneKeywords.length,
-    remainingKwCount: remainingKeywords.length,
-    totalKwCount: keywords.length,
-    savedAt: Number(cp.savedAt || 0),
-    partialExcelPath: String(cp.partialExcelPath || ''),
-    pausedReason: String(cp.pausedReason || ''),
-  };
+  const key = normalizeWsKey(wsId);
+  if (checkpointSummaryCache.has(key)) {
+    return checkpointSummaryCache.get(key);
+  }
+  const summary = buildCheckpointSummaryFromObject(readCheckpointFile(key));
+  checkpointSummaryCache.set(key, summary);
+  return summary;
 }
 
 function createEmptyAgentRun() {
@@ -429,21 +465,38 @@ function hydrateLastRunIfNeeded(wsId = 'default') {
   return cur;
 }
 
-export function getAgentPipelineState(workspaceId = 'default') {
+export function getAgentPipelineState(workspaceId = 'default', opts = {}) {
   const cur = hydrateLastRunIfNeeded(workspaceId);
   if (cur.status === 'running') {
     refreshRunSpeedMetrics(cur, cur.assetsOkCount);
   }
-  return {
+  const lite = Boolean(opts && opts.lite);
+  const rawItems = Array.isArray(cur.outputItems) ? cur.outputItems : [];
+  const base = {
     ...cur,
     steps: cur.steps.map((s) => ({ ...s })),
     logs: cur.logs.slice(-120),
-    outputItems: (cur.outputItems || []).map((it) =>
-      it && typeof it.video_score === 'number' ? it : attachVideoScore(it)
-    ),
     queue: getQueueState(workspaceId),
     checkpoint: getCheckpointSummary(workspaceId),
   };
+  if (lite) {
+    base.outputItems = undefined;
+    base.outputItemsOmitted = true;
+    base.outputItemsCount = rawItems.length;
+    return base;
+  }
+  let needsScore = false;
+  for (let i = 0; i < rawItems.length; i++) {
+    if (!rawItems[i] || typeof rawItems[i].video_score !== 'number') {
+      needsScore = true;
+      break;
+    }
+  }
+  base.outputItems = needsScore
+    ? rawItems.map((it) => (it && typeof it.video_score === 'number' ? it : attachVideoScore(it)))
+    : rawItems;
+  base.outputItemsCount = rawItems.length;
+  return base;
 }
 
 export function stopAgentPipeline(workspaceId = 'default') {
@@ -559,28 +612,34 @@ async function loadAssetCacheMap(db) {
 async function saveAssetCacheBatch(db, entries = []) {
   if (!entries.length) return;
   await ensureAssetCacheTable(db);
+  const validEntries = entries.filter((e) => e && e.item_id && Array.isArray(e.images) && e.images.length > 0);
+  if (!validEntries.length) return;
   const now = Date.now();
-  try {
-    for (const e of entries) {
-      if (!e.item_id || !Array.isArray(e.images) || !e.images.length) continue;
-      await db.run(
-        `INSERT INTO agent_asset_cache (item_id, shop_id, title, images_json, description, updated_at)
+  const upsertSql = `INSERT INTO agent_asset_cache (item_id, shop_id, title, images_json, description, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (item_id) DO UPDATE SET
            shop_id = excluded.shop_id,
            title = excluded.title,
            images_json = excluded.images_json,
            description = excluded.description,
-           updated_at = excluded.updated_at`,
-        [
+           updated_at = excluded.updated_at`;
+  try {
+    const runBatch = async (tx) => {
+      for (const e of validEntries) {
+        await tx.run(upsertSql, [
           String(e.item_id),
           String(e.shop_id || ''),
           String(e.title || ''),
           JSON.stringify(e.images),
           String(e.description || ''),
           now,
-        ]
-      );
+        ]);
+      }
+    };
+    if (typeof db.transaction === 'function') {
+      await db.transaction(runBatch);
+    } else {
+      await runBatch(db);
     }
   } catch (_) {}
 }
@@ -1513,7 +1572,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         await saveAssetCacheBatch(db, slice).catch(() => {});
       };
 
-      saveCheckpointNow = () => {
+      saveCheckpointNow = ({ sync = false } = {}) => {
         const pendingSnap = [];
         const pendingSeen = new Set();
         for (const p of [...inFlightProducts, ...assetQueue]) {
@@ -1538,7 +1597,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         if (!enriched.length && !pendingSnap.length && !remainingKws.length) {
           return { saved: false, completedCount: 0, pendingCount: 0, remainingKwCount: 0 };
         }
-        const ok = writeCheckpointAtomic(wsPaths, {
+        const cpPayload = {
           version: 1,
           runId,
           niche: agentRun.niche,
@@ -1553,7 +1612,13 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           pausedReason,
           savedAt: Date.now(),
           config: runConfigSnapshot,
-        });
+        };
+        let ok = true;
+        if (sync) {
+          ok = writeCheckpointAtomic(wsPaths, cpPayload);
+        } else {
+          writeCheckpointAtomicAsync(wsPaths, cpPayload);
+        }
         lastCheckpointAt = Date.now();
         itemsSinceCheckpoint = 0;
         return {
@@ -1567,12 +1632,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       const maybeSaveCheckpoint = (force = false) => {
         const now = Date.now();
         if (force || itemsSinceCheckpoint >= 16 || now - lastCheckpointAt >= 3500) {
-          saveCheckpointNow();
+          saveCheckpointNow({ sync: false });
         }
       };
 
       // Immediately save initial checkpoint after Step 1 so even an early crash preserves all keywords/queue
-      saveCheckpointNow();
+      saveCheckpointNow({ sync: false });
 
       const priceRangeNote =
         minPriceSgd > 0 || maxPriceSgd > 0
@@ -2007,7 +2072,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       }
       await flushPendingCache().catch(() => {});
       writePartialExcelSafe();
-      const cpInfo = saveCheckpointNow();
+      const cpInfo = saveCheckpointNow({ sync: true });
       const rescuedCount = syncRescuedItemsToState();
 
       agentRun.status = agentRun.stopRequested ? 'stopped' : 'error';
