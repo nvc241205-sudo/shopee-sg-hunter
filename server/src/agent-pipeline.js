@@ -319,6 +319,14 @@ function createEmptyAgentRun() {
     rawCount: 0,
     qualifiedCount: 0,
     assetsOkCount: 0,
+    assetsFailedCount: 0,
+    assetsRescuedCount: 0,
+    rescueTotalCount: 0,
+    rescueDoneCount: 0,
+    rescueActive: false,
+    imgSuccessRate: 100,
+    activeImgWorkers: 5,
+    throttleCooldownMs: 0,
     exportedCount: 0,
     cacheHits: 0,
     engineUsed: '',
@@ -1190,11 +1198,11 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
     }
   }
 
-  // Parallel fast fallback for any remaining missing URLs (max 4 concurrent per worker, 45s timeout)
+  // Parallel fast fallback for any remaining missing URLs (capped at 2 concurrent per worker to avoid API overload)
   const missing = urls.filter((u) => !out.has(u));
   if (missing.length > 0 && !(shouldStop && shouldStop())) {
     const altCookie = pool[(workerIdx + 1) % pool.length] || primaryCookie;
-    const CHUNK = 4;
+    const CHUNK = 2;
     for (let i = 0; i < missing.length; i += CHUNK) {
       if (shouldStop && shouldStop()) break;
       const slice = missing.slice(i, i + CHUNK);
@@ -1211,6 +1219,163 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
     }
   }
   return out;
+}
+
+/**
+ * Adaptive Rate Limiter (Tự điều tốc thông minh) for Step 4 image-checking API:
+ * - Caps cold-start concurrency to <=10 (hard ceiling <=16) even if user enters 64 threads,
+ *   preventing DDoS self-throttling against apicheckvideoshopee.videoshopee.com.
+ * - Monitors rolling pass rate of recent batches:
+ *   - Drops concurrency & adds cooldown pacing if pass rate falls < 72% (or 2 consecutive poor batches).
+ *   - Gently ramps concurrency back up & removes cooldown when pass rate stays >= 92% for 5+ batches.
+ */
+export function createAdaptiveImgThrottle(requestedThreads = 5, logFn = null, opts = {}) {
+  const req = Math.min(64, Math.max(1, Number(requestedThreads) || 5));
+  const hardCap = Math.min(req, Math.max(1, Number(opts.hardCap) || 16));
+  const startLimit = Math.min(req, Math.max(1, Number(opts.startCap) || 10));
+  const minLimit = Math.min(req, Math.max(1, Number(opts.minLimit) || 2));
+  const downCooldownWindowMs = Number(opts.downCooldownWindowMs ?? 4000);
+  const upCooldownWindowMs = Number(opts.upCooldownWindowMs ?? 8000);
+
+  let currentLimit = startLimit;
+  let cooldownMs = 0;
+  let activeCount = 0;
+  let goodStreak = 0;
+  let badStreak = 0;
+  let lastAdjustAt = 0;
+  let throttleDownCount = 0;
+  let throttleUpCount = 0;
+  const recentBatches = [];
+  const waiters = [];
+
+  const pumpWaiters = () => {
+    while (waiters.length > 0 && activeCount < currentLimit) {
+      const next = waiters.shift();
+      next();
+    }
+  };
+
+  if (req > startLimit && typeof logFn === 'function') {
+    logFn(
+      `🛡️ Tự điều tốc: bắt đầu ở ${startLimit}/${req} luồng an toàn (trần cứng ${hardCap}) để tránh quá tải API check ảnh — sẽ tự tăng/giảm theo tỷ lệ đậu thực tế.`,
+      'info'
+    );
+  }
+
+  return {
+    requested: req,
+    hardCap,
+    getSnapshot() {
+      let sumOk = 0;
+      let sumTotal = 0;
+      for (const b of recentBatches) {
+        sumOk += b.ok;
+        sumTotal += b.total;
+      }
+      return {
+        currentLimit,
+        cooldownMs,
+        activeCount,
+        windowRate: sumTotal > 0 ? Math.round((sumOk / sumTotal) * 100) : 100,
+        throttleDownCount,
+        throttleUpCount,
+      };
+    },
+    async acquire(shouldStop = null) {
+      while (activeCount >= currentLimit) {
+        if (shouldStop && shouldStop()) return false;
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            const idx = waiters.indexOf(wake);
+            if (idx >= 0) waiters.splice(idx, 1);
+            resolve();
+          }, 300);
+          const wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          waiters.push(wake);
+        });
+      }
+      if (shouldStop && shouldStop()) return false;
+      activeCount++;
+      return true;
+    },
+    release() {
+      activeCount = Math.max(0, activeCount - 1);
+      pumpWaiters();
+    },
+    recordBatch(okCount, totalCount, nowTs = Date.now()) {
+      const total = Math.max(0, Number(totalCount) || 0);
+      if (total <= 0) return this.getSnapshot();
+      const ok = Math.min(total, Math.max(0, Number(okCount) || 0));
+      recentBatches.push({ ok, total });
+      if (recentBatches.length > 10) recentBatches.shift();
+
+      let sumOk = 0;
+      let sumTotal = 0;
+      for (const b of recentBatches) {
+        sumOk += b.ok;
+        sumTotal += b.total;
+      }
+      const batchRate = ok / total;
+      const windowRate = sumTotal > 0 ? sumOk / sumTotal : 1;
+
+      if (batchRate < 0.6) {
+        badStreak++;
+        goodStreak = 0;
+      } else if (batchRate >= 0.9) {
+        goodStreak++;
+        badStreak = 0;
+      } else {
+        badStreak = 0;
+      }
+
+      if (
+        batchRate < 0.85 &&
+        (badStreak >= 2 || (recentBatches.length >= 3 && windowRate < 0.72)) &&
+        nowTs - lastAdjustAt >= downCooldownWindowMs
+      ) {
+        const nextLimit = Math.max(minLimit, Math.floor(currentLimit * 0.65));
+        const nextCooldown = Math.min(2500, cooldownMs === 0 ? 700 : Math.round(cooldownMs * 1.5));
+        if (nextLimit !== currentLimit || nextCooldown !== cooldownMs) {
+          currentLimit = nextLimit;
+          cooldownMs = nextCooldown;
+          throttleDownCount++;
+          lastAdjustAt = nowTs;
+          badStreak = 0;
+          if (typeof logFn === 'function') {
+            logFn(
+              `🐢 Tự điều tốc: tỷ lệ đậu gần đây còn ${Math.round(windowRate * 100)}% → tự hạ xuống ${currentLimit} luồng + giãn nhịp ${cooldownMs}ms để chống rớt link!`,
+              'warn'
+            );
+          }
+        }
+      } else if (
+        goodStreak >= 5 &&
+        windowRate >= 0.92 &&
+        nowTs - lastAdjustAt >= upCooldownWindowMs &&
+        (cooldownMs > 0 || currentLimit < hardCap)
+      ) {
+        if (cooldownMs > 0) {
+          cooldownMs = Math.max(0, cooldownMs - 500);
+        } else if (currentLimit < hardCap) {
+          currentLimit = Math.min(hardCap, currentLimit + 1);
+        }
+        throttleUpCount++;
+        lastAdjustAt = nowTs;
+        goodStreak = 0;
+        pumpWaiters();
+        if (typeof logFn === 'function') {
+          logFn(
+            `⚡ Tự tăng tốc: API check ảnh ổn định (${Math.round(windowRate * 100)}% đậu) → nâng lên ${currentLimit} luồng${cooldownMs ? ` · giãn ${cooldownMs}ms` : ''}!`,
+            'ok'
+          );
+        }
+      }
+      return this.getSnapshot();
+    },
+  };
 }
 
 function formatImagesCell(images, mode = 'first') {
@@ -1377,6 +1542,14 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     rawCount: 0,
     qualifiedCount: 0,
     assetsOkCount: 0,
+    assetsFailedCount: 0,
+    assetsRescuedCount: 0,
+    rescueTotalCount: 0,
+    rescueDoneCount: 0,
+    rescueActive: false,
+    imgSuccessRate: 100,
+    activeImgWorkers: 5,
+    throttleCooldownMs: 0,
     exportedCount: 0,
     cacheHits: 0,
     engineUsed: '',
@@ -1521,6 +1694,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       let skippedPrice = 0;
       let skippedLow = 0;
       let doneAssets = enriched.length;
+      const failedProducts = [];
+      const failedSeenIds = new Set();
       let step2Done = keywordsToCrawl.length === 0;
       let stopProducingEarly = false;
       const targetQueueCap = maxVideos > 0 ? Math.ceil(maxVideos * 1.25) : 0;
@@ -1528,6 +1703,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       agentRun.rawCount = rawCount;
       agentRun.qualifiedCount = maxVideos > 0 ? Math.min(maxVideos, qualifiedCount) : qualifiedCount;
       agentRun.assetsOkCount = enriched.length;
+      agentRun.assetsFailedCount = 0;
+      agentRun.assetsRescuedCount = 0;
+      agentRun.rescueTotalCount = 0;
+      agentRun.rescueDoneCount = 0;
+      agentRun.rescueActive = false;
+      agentRun.imgSuccessRate = 100;
 
       let lastCheckpointAt = 0;
       let itemsSinceCheckpoint = 0;
@@ -1575,7 +1756,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       saveCheckpointNow = ({ sync = false } = {}) => {
         const pendingSnap = [];
         const pendingSeen = new Set();
-        for (const p of [...inFlightProducts, ...assetQueue]) {
+        for (const p of [...inFlightProducts, ...assetQueue, ...failedProducts]) {
           const idKey = String(p?.item_id || p?.url || '').trim();
           if (!idKey || pendingSeen.has(idKey)) continue;
           pendingSeen.add(idKey);
@@ -1686,128 +1867,197 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       let cacheFlushCounter = 0;
       const imgCookieFails = new Map();
+      const imgThrottle = createAdaptiveImgThrottle(imgConcurrency, logAgent);
+      const effectiveWorkerPoolSize = imgThrottle.hardCap;
+      agentRun.activeImgWorkers = imgThrottle.getSnapshot().currentLimit;
+      agentRun.throttleCooldownMs = 0;
 
-      // ---- STEP 4 CONSUMERS: BATCHED + HEALTHY-COOKIE ROTATING + AUTO-CHECKPOINT ----
+      const updateStep4StatsAndCard = () => {
+        const attempted = Math.max(doneAssets, enriched.length + agentRun.assetsFailedCount);
+        agentRun.assetsOkCount = enriched.length;
+        agentRun.imgSuccessRate = attempted > 0 ? Math.round((enriched.length / attempted) * 100) : 100;
+        const th = imgThrottle.getSnapshot();
+        agentRun.activeImgWorkers = th.currentLimit;
+        agentRun.throttleCooldownMs = th.cooldownMs;
+        refreshRunSpeedMetrics(agentRun, enriched.length);
+        const failPart = agentRun.assetsFailedCount > 0 ? ` · ${agentRun.assetsFailedCount} rớt` : '';
+        const cachePart = agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : '';
+        setStepStatus(
+          4,
+          'running',
+          `${enriched.length}/${qualifiedCount} đậu${failPart} (${agentRun.imgSuccessRate}% · ${th.currentLimit} luồng · ${agentRun.speedPerMin} SP/phút${cachePart})`
+        );
+      };
+
+      // ---- STEP 4 CONSUMERS: BATCHED + ADAPTIVE THROTTLE + HEALTHY-COOKIE ROTATING + AUTO-CHECKPOINT ----
       const assetWorker = async (workerIdx) => {
         if (workerIdx > 0) await sleepInterruptible(workerIdx * 280, () => agentRun.stopRequested);
         while (!agentRun.stopRequested) {
           if (maxVideos > 0 && agentRun.assetsOkCount >= maxVideos) {
             break;
           }
-          const batchProds = popBestAssetBatch(imgBatchSize);
-          if (!batchProds.length) {
-            if (step2Done) break;
-            await waitForQueueOrEnd();
-            continue;
-          }
+          const acquired = await imgThrottle.acquire(() => agentRun.stopRequested);
+          if (!acquired) break;
 
-          for (const p of batchProds) inFlightProducts.add(p);
+          let released = false;
+          const safeRelease = () => {
+            if (!released) {
+              released = true;
+              imgThrottle.release();
+            }
+          };
 
-          // Split batch into instant 0ms cache hits vs network misses
-          const prepared = batchProds.map((prod) => {
-            const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
-            const parsed = extractShopAndItemFromUrl(url);
-            const itemIdKey = String(prod.item_id || parsed.item_id || '');
-            const cachedAsset = useAssetCache && itemIdKey ? assetCache.get(itemIdKey) : null;
-            return { prod, url, parsed, itemIdKey, cachedAsset };
-          });
+          let batchProds = [];
+          try {
+            batchProds = popBestAssetBatch(imgBatchSize);
+            if (!batchProds.length) {
+              safeRelease();
+              if (step2Done) break;
+              await waitForQueueOrEnd();
+              continue;
+            }
 
-          const toFetchUrls = prepared.filter((p) => !p.cachedAsset && p.url).map((p) => p.url);
-          const fetchedMap = toFetchUrls.length
-            ? await fetchBatchProductAssets(
-                toFetchUrls,
-                uniqueImgCookies.length ? uniqueImgCookies : [''],
-                workerIdx,
-                () => agentRun.stopRequested,
-                imgCookieFails
-              )
-            : new Map();
-
-          let batchDoneCount = 0;
-          for (const entry of prepared) {
-            if (agentRun.stopRequested) break;
-            const { prod, url, parsed, itemIdKey, cachedAsset } = entry;
-            let asset = cachedAsset;
-            if (asset) {
-              agentRun.cacheHits++;
-            } else {
-              asset = fetchedMap.get(url) || { ok: false, cached: false, images: [], description: '', title: '' };
-              if (asset.ok && asset.images.length > 0 && itemIdKey) {
-                const cacheObj = {
-                  ok: true,
-                  cached: true,
-                  item_id: itemIdKey,
-                  shop_id: asset.shop_id || prod.shop_id || parsed.shop_id || '',
-                  title: asset.title || prod.name || '',
-                  images: asset.images,
-                  description: asset.description || '',
-                };
-                assetCache.set(itemIdKey, cacheObj);
-                newCacheEntries.push(cacheObj);
-                cacheFlushCounter++;
+            const thSnap = imgThrottle.getSnapshot();
+            if (thSnap.cooldownMs > 0) {
+              await sleepInterruptible(thSnap.cooldownMs, () => agentRun.stopRequested);
+              if (agentRun.stopRequested) {
+                for (const p of batchProds) assetQueue.unshift(p);
+                break;
               }
             }
 
-            inFlightProducts.delete(prod);
-            doneAssets++;
-            batchDoneCount++;
-            itemsSinceCheckpoint++;
+            for (const p of batchProds) inFlightProducts.add(p);
 
-            const finalImages = asset.images.length ? asset.images : prod.image_url ? [prod.image_url] : [];
-            const finalTitle = asset.title || prod.name || '';
-            const rawDescText = asset.description || '';
-            const finalDesc = cleanDesc ? cleanDescriptionForVideoAI(rawDescText, finalTitle) : rawDescText;
-            const finalShopId = asset.shop_id || prod.shop_id || parsed.shop_id || '';
-            const finalItemId = String(prod.item_id || asset.item_id || parsed.item_id || '');
-            const image1 = formatImagesCell(finalImages, imagesMode);
+            // Split batch into instant 0ms cache hits vs network misses
+            const prepared = batchProds.map((prod) => {
+              const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
+              const parsed = extractShopAndItemFromUrl(url);
+              const itemIdKey = String(prod.item_id || parsed.item_id || '');
+              const cachedAsset = useAssetCache && itemIdKey ? assetCache.get(itemIdKey) : null;
+              return { prod, url, parsed, itemIdKey, cachedAsset };
+            });
 
-            if (url && image1) {
-              enriched.push({
-                url,
-                item_id: finalItemId,
-                shop_id: finalShopId,
-                name: finalTitle,
-                price: prod.price,
-                commission_rate: prod.commission_rate,
-                commission_money: prod.commission_money,
-                commission_usd: prod.commission_usd,
-                image1,
-                images_count: finalImages.length,
-                desc: finalDesc,
-                asset_ok: asset.ok,
-                cached: Boolean(asset.cached),
-              });
-              agentRun.assetsOkCount = enriched.length;
+            const toFetchUrls = prepared.filter((p) => !p.cachedAsset && p.url).map((p) => p.url);
+            const fetchedMap = toFetchUrls.length
+              ? await fetchBatchProductAssets(
+                  toFetchUrls,
+                  uniqueImgCookies.length ? uniqueImgCookies : [''],
+                  workerIdx,
+                  () => agentRun.stopRequested,
+                  imgCookieFails
+                )
+              : new Map();
+
+            let batchDoneCount = 0;
+            let batchOkCount = 0;
+            let batchNetAttempted = 0;
+            let batchNetOk = 0;
+            let batchFailCount = 0;
+
+            for (const entry of prepared) {
+              if (agentRun.stopRequested) break;
+              const { prod, url, parsed, itemIdKey, cachedAsset } = entry;
+              let asset = cachedAsset;
+              if (asset) {
+                agentRun.cacheHits++;
+              } else {
+                batchNetAttempted++;
+                asset = fetchedMap.get(url) || { ok: false, cached: false, images: [], description: '', title: '' };
+                if (asset.ok && asset.images.length > 0 && itemIdKey) {
+                  batchNetOk++;
+                  const cacheObj = {
+                    ok: true,
+                    cached: true,
+                    item_id: itemIdKey,
+                    shop_id: asset.shop_id || prod.shop_id || parsed.shop_id || '',
+                    title: asset.title || prod.name || '',
+                    images: asset.images,
+                    description: asset.description || '',
+                  };
+                  assetCache.set(itemIdKey, cacheObj);
+                  newCacheEntries.push(cacheObj);
+                  cacheFlushCounter++;
+                }
+              }
+
+              inFlightProducts.delete(prod);
+              doneAssets++;
+              batchDoneCount++;
+              itemsSinceCheckpoint++;
+
+              const finalImages = asset.images.length ? asset.images : prod.image_url ? [prod.image_url] : [];
+              const finalTitle = asset.title || prod.name || '';
+              const rawDescText = asset.description || '';
+              const finalDesc = cleanDesc ? cleanDescriptionForVideoAI(rawDescText, finalTitle) : rawDescText;
+              const finalShopId = asset.shop_id || prod.shop_id || parsed.shop_id || '';
+              const finalItemId = String(prod.item_id || asset.item_id || parsed.item_id || '');
+              const image1 = formatImagesCell(finalImages, imagesMode);
+
+              if (url && image1) {
+                batchOkCount++;
+                enriched.push({
+                  url,
+                  item_id: finalItemId,
+                  shop_id: finalShopId,
+                  name: finalTitle,
+                  price: prod.price,
+                  commission_rate: prod.commission_rate,
+                  commission_money: prod.commission_money,
+                  commission_usd: prod.commission_usd,
+                  image1,
+                  images_count: finalImages.length,
+                  desc: finalDesc,
+                  asset_ok: asset.ok,
+                  cached: Boolean(asset.cached),
+                });
+                agentRun.assetsOkCount = enriched.length;
+              } else {
+                batchFailCount++;
+                agentRun.assetsFailedCount++;
+                const failKey = finalItemId || url;
+                if (failKey && !failedSeenIds.has(failKey)) {
+                  failedSeenIds.add(failKey);
+                  failedProducts.push(prod);
+                }
+              }
             }
-          }
 
-          // Periodically flush SQLite cache, live partial Excel, and atomic checkpoint
-          if (cacheFlushCounter >= 32 && newCacheEntries.length > 0) {
-            cacheFlushCounter = 0;
-            flushPendingCache().catch(() => {});
-          }
-          if (enriched.length - lastPartialSavedCount >= 50) {
-            writePartialExcelSafe();
-          }
-          maybeSaveCheckpoint(false);
+            if (batchNetAttempted > 0) {
+              imgThrottle.recordBatch(batchNetOk, batchNetAttempted);
+            }
 
-          refreshRunSpeedMetrics(agentRun, doneAssets);
-          setStepStatus(
-            4,
-            'running',
-            `${doneAssets}/${qualifiedCount} SP (${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
-          );
+            // Periodically flush SQLite cache, live partial Excel, and atomic checkpoint
+            if (cacheFlushCounter >= 32 && newCacheEntries.length > 0) {
+              cacheFlushCounter = 0;
+              flushPendingCache().catch(() => {});
+            }
+            if (enriched.length - lastPartialSavedCount >= 50) {
+              writePartialExcelSafe();
+            }
+            maybeSaveCheckpoint(false);
+            updateStep4StatsAndCard();
 
-          if (batchDoneCount > 0) {
-            logAgent(
-              `  [B4 ${doneAssets}/${qualifiedCount}] ✓ Xong lô ${batchDoneCount} SP (${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''} · 💾 đã lưu tạm)`,
-              'ok'
-            );
+            if (batchDoneCount > 0) {
+              const thNow = imgThrottle.getSnapshot();
+              if (batchFailCount > 0) {
+                logAgent(
+                  `  [B4 ${doneAssets}/${qualifiedCount}] ⚠️ Lô ${batchOkCount}/${batchDoneCount} SP đậu · ${batchFailCount} rớt (đưa vào Đợt 2 cứu) · Tổng ${enriched.length} đậu/${agentRun.assetsFailedCount} rớt (${agentRun.imgSuccessRate}% · ${thNow.currentLimit} luồng)`,
+                  'warn'
+                );
+              } else {
+                logAgent(
+                  `  [B4 ${doneAssets}/${qualifiedCount}] ✓ Lô ${batchOkCount}/${batchDoneCount} SP đậu · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}% · ${thNow.currentLimit} luồng · ${agentRun.speedPerMin} SP/phút · 💾 đã lưu tạm)`,
+                  'ok'
+                );
+              }
+            }
+          } finally {
+            safeRelease();
           }
         }
       };
 
-      step4PromiseRef = Promise.all(Array.from({ length: imgConcurrency }, (_, wIdx) => assetWorker(wIdx)));
+      step4PromiseRef = Promise.all(Array.from({ length: effectiveWorkerPoolSize }, (_, wIdx) => assetWorker(wIdx)));
 
       // ---- STEP 2 + STEP 3 STREAMING PRODUCERS ----
       let kwCursor = 0;
@@ -1965,13 +2215,166 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         throw new Error(`Không có sản phẩm nào có hoa hồng > $${minUsd} USD (S$${minSgd.toFixed(2)} SGD). Hãy thử ngách khác hoặc tăng số từ khóa.`);
       }
 
-      // Wait for all concurrent Step 4 workers to drain remaining queue
+      // Wait for all concurrent Step 4 Wave 1 workers to drain remaining queue
       await step4PromiseRef;
       if (agentRun.stopRequested) {
         if (pausedReason === 'shopee_418') {
           throw new Error('Đã tự tạm dừng do Shopee SG gate 418 — bấm "🔑 Làm mới Cookie SG" để tự xác minh rồi bấm "▶ Tiếp tục cào nốt".');
         }
         throw new Error('Đã dừng theo yêu cầu người dùng.');
+      }
+
+      // ---- WAVE 2 AUTO-RESCUE FOR FAILED/TIMED-OUT STEP 4 PRODUCTS ----
+      if (
+        !agentRun.stopRequested &&
+        failedProducts.length > 0 &&
+        (maxVideos === 0 || enriched.length < maxVideos)
+      ) {
+        const rescueQueue = failedProducts.splice(0, failedProducts.length);
+        // Sort highest commission first so even if maxVideos cap is hit, best items are rescued first
+        rescueQueue.sort((a, b) => (Number(b.commission_money) || 0) - (Number(a.commission_money) || 0));
+        const rescueTotal = rescueQueue.length;
+        const rescueThreads = Math.min(3, Math.max(1, imgConcurrency));
+        const rescueBatchSize = 5;
+        agentRun.rescueActive = true;
+        agentRun.rescueTotalCount = rescueTotal;
+        agentRun.rescueDoneCount = 0;
+        agentRun.assetsRescuedCount = 0;
+        agentRun.activeImgWorkers = rescueThreads;
+
+        logAgent(
+          `🛟 Đợt 2 cứu link rớt: Chờ 2s hạ nhiệt API rồi chạy lại ${rescueTotal} SP bị lỗi/timeout ở nhịp an toàn (${rescueThreads} luồng × ${rescueBatchSize} SP/lô)...`,
+          'info'
+        );
+        setStepStatus(
+          4,
+          'running',
+          `🛟 Đợt 2 cứu ${rescueTotal} SP rớt (${rescueThreads}×${rescueBatchSize} lô an toàn · hiện có ${enriched.length} đậu)...`
+        );
+        await sleepInterruptible(2000, () => agentRun.stopRequested);
+
+        // Reset cookie failure penalties before rescue wave so healthy cookies rotate freshly
+        imgCookieFails.clear();
+
+        const rescueWorker = async (wIdx) => {
+          if (wIdx > 0) await sleepInterruptible(wIdx * 500, () => agentRun.stopRequested);
+          while (!agentRun.stopRequested && rescueQueue.length > 0) {
+            if (maxVideos > 0 && enriched.length >= maxVideos) break;
+            const batch = rescueQueue.splice(0, Math.min(rescueBatchSize, rescueQueue.length));
+            if (!batch.length) break;
+            for (const p of batch) inFlightProducts.add(p);
+
+            const prepared = batch.map((prod) => {
+              const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
+              const parsed = extractShopAndItemFromUrl(url);
+              const itemIdKey = String(prod.item_id || parsed.item_id || '');
+              return { prod, url, parsed, itemIdKey };
+            });
+
+            const urls = prepared.map((p) => p.url).filter(Boolean);
+            const fetchedMap = urls.length
+              ? await fetchBatchProductAssets(
+                  urls,
+                  uniqueImgCookies.length ? uniqueImgCookies : [''],
+                  wIdx + 3,
+                  () => agentRun.stopRequested,
+                  imgCookieFails
+                )
+              : new Map();
+
+            let batchRescued = 0;
+            for (const { prod, url, parsed, itemIdKey } of prepared) {
+              inFlightProducts.delete(prod);
+              agentRun.rescueDoneCount++;
+              itemsSinceCheckpoint++;
+              if (agentRun.stopRequested) {
+                failedProducts.push(prod);
+                continue;
+              }
+              const asset = fetchedMap.get(url) || { ok: false, cached: false, images: [], description: '', title: '' };
+              if (asset.ok && asset.images.length > 0 && itemIdKey) {
+                const cacheObj = {
+                  ok: true,
+                  cached: true,
+                  item_id: itemIdKey,
+                  shop_id: asset.shop_id || prod.shop_id || parsed.shop_id || '',
+                  title: asset.title || prod.name || '',
+                  images: asset.images,
+                  description: asset.description || '',
+                };
+                assetCache.set(itemIdKey, cacheObj);
+                newCacheEntries.push(cacheObj);
+                cacheFlushCounter++;
+              }
+              const finalImages = asset.images.length ? asset.images : prod.image_url ? [prod.image_url] : [];
+              const finalTitle = asset.title || prod.name || '';
+              const rawDescText = asset.description || '';
+              const finalDesc = cleanDesc ? cleanDescriptionForVideoAI(rawDescText, finalTitle) : rawDescText;
+              const finalShopId = asset.shop_id || prod.shop_id || parsed.shop_id || '';
+              const finalItemId = String(prod.item_id || asset.item_id || parsed.item_id || '');
+              const image1 = formatImagesCell(finalImages, imagesMode);
+
+              if (url && image1) {
+                batchRescued++;
+                enriched.push({
+                  url,
+                  item_id: finalItemId,
+                  shop_id: finalShopId,
+                  name: finalTitle,
+                  price: prod.price,
+                  commission_rate: prod.commission_rate,
+                  commission_money: prod.commission_money,
+                  commission_usd: prod.commission_usd,
+                  image1,
+                  images_count: finalImages.length,
+                  desc: finalDesc,
+                  asset_ok: asset.ok,
+                  cached: false,
+                });
+                agentRun.assetsRescuedCount++;
+                agentRun.assetsOkCount = enriched.length;
+                agentRun.assetsFailedCount = Math.max(0, agentRun.assetsFailedCount - 1);
+              }
+            }
+
+            if (cacheFlushCounter >= 16 && newCacheEntries.length > 0) {
+              cacheFlushCounter = 0;
+              flushPendingCache().catch(() => {});
+            }
+            if (enriched.length - lastPartialSavedCount >= 30) {
+              writePartialExcelSafe();
+            }
+            maybeSaveCheckpoint(false);
+            refreshRunSpeedMetrics(agentRun, enriched.length);
+            const totalAttempted = Math.max(qualifiedCount, enriched.length + agentRun.assetsFailedCount);
+            agentRun.imgSuccessRate = totalAttempted > 0 ? Math.round((enriched.length / totalAttempted) * 100) : 100;
+            setStepStatus(
+              4,
+              'running',
+              `🛟 Cứu đợt 2: +${agentRun.assetsRescuedCount}/${rescueTotal} SP (${agentRun.rescueDoneCount}/${rescueTotal} thử · tổng ${enriched.length} đậu · ${agentRun.imgSuccessRate}%)`
+            );
+            if (batchRescued > 0) {
+              logAgent(
+                `  🛟 [Cứu Đợt 2 ${agentRun.rescueDoneCount}/${rescueTotal}] +${batchRescued}/${batch.length} SP cứu thành công → Tổng ${enriched.length} SP đậu (${agentRun.imgSuccessRate}%)`,
+                'ok'
+              );
+            }
+            if (rescueQueue.length > 0 && !agentRun.stopRequested) {
+              await sleepInterruptible(850, () => agentRun.stopRequested);
+            }
+          }
+        };
+
+        await Promise.all(Array.from({ length: rescueThreads }, (_, wIdx) => rescueWorker(wIdx)));
+        agentRun.rescueActive = false;
+        if (agentRun.stopRequested) {
+          throw new Error('Đã dừng theo yêu cầu người dùng.');
+        }
+        const finalRate = qualifiedCount > 0 ? Math.round((enriched.length / qualifiedCount) * 100) : 100;
+        logAgent(
+          `🛟 Hoàn tất Đợt 2 cứu link: cứu thêm +${agentRun.assetsRescuedCount}/${rescueTotal} SP → Tổng đạt chuẩn ${enriched.length}/${qualifiedCount} SP (${finalRate}%).`,
+          agentRun.assetsRescuedCount > 0 ? 'ok' : 'info'
+        );
       }
 
       // Persist newly fetched asset cache in 1 fast batch (for instant 0ms hits on future runs)
@@ -2012,11 +2415,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       }
       const readyForVideo = maxVideos > 0 ? enriched.slice(0, maxVideos) : enriched;
       agentRun.assetsOkCount = readyForVideo.length;
-      refreshRunSpeedMetrics(agentRun, doneAssets);
+      const denomQual = Math.max(readyForVideo.length, qualifiedCount);
+      agentRun.imgSuccessRate = denomQual > 0 ? Math.round((readyForVideo.length / denomQual) * 100) : 100;
+      refreshRunSpeedMetrics(agentRun, readyForVideo.length);
+      const rescueSummary = agentRun.assetsRescuedCount > 0 ? ` · cứu đợt 2 +${agentRun.assetsRescuedCount}` : '';
+      const failedSummary = agentRun.assetsFailedCount > 0 ? ` · ${agentRun.assetsFailedCount} rớt` : '';
       setStepStatus(
         4,
         'done',
-        `${readyForVideo.length} SP đủ ảnh & mô tả (${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
+        `${readyForVideo.length}/${denomQual} SP đậu (${agentRun.imgSuccessRate}%${rescueSummary}${failedSummary} · ${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
       );
 
       if (!readyForVideo.length) {

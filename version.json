@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.5.0",
-  "build": 10,
-  "releasedAt": "2026-12-15T03:13:36.642Z",
-  "notes": "Toi uu toan dien: xoa 54% dead code app.js, nen Gzip HTTP, polling ?lite=1 giam 99% bang thong, RAM cache checkpoint & SQLite batch transaction"
+  "version": "2.6.0",
+  "build": 11,
+  "releasedAt": "2026-12-15T08:41:53.510Z",
+  "notes": "Nang cap Buoc 4: Tu dieu toc thong minh chong qua tai API (tran an toan + tu giam/tang luong) & Tu dong chay Dot 2 cuu link rot + bao ro ti le dau/rot"
 }

@@ -1743,8 +1743,24 @@
       if ((st.status === 'running' || st.status === 'completed') && (st.speedPerMin > 0 || st.elapsedMs > 0)) {
         const sec = (Number(st.elapsedMs || 0) / 1000).toFixed(1);
         const cacheTxt = st.cacheHits > 0 ? ` · Cache: ${st.cacheHits}` : '';
-        const thrTxt = st.imgConcurrency ? ` · ${st.imgConcurrency} luồng ảnh` : '';
-        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút · ${sec}s${thrTxt}${cacheTxt}`;
+        const activeThr = Number(st.activeImgWorkers || st.imgConcurrency || 0);
+        const reqThr = Number(st.imgConcurrency || 0);
+        const thrTxt =
+          activeThr > 0
+            ? reqThr > activeThr
+              ? ` · ${activeThr}/${reqThr} luồng (tự điều tốc)`
+              : ` · ${activeThr} luồng`
+            : '';
+        const rateTxt =
+          typeof st.imgSuccessRate === 'number' && (st.assetsOkCount > 0 || st.assetsFailedCount > 0)
+            ? ` · ${st.imgSuccessRate}% đậu`
+            : '';
+        const rescueTxt = st.rescueActive
+          ? ` · 🛟 Cứu đợt 2 (${st.rescueDoneCount || 0}/${st.rescueTotalCount || 0})`
+          : st.assetsRescuedCount > 0
+          ? ` · 🛟 +${st.assetsRescuedCount} cứu`
+          : '';
+        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút · ${sec}s${thrTxt}${rateTxt}${rescueTxt}${cacheTxt}`;
         speedBadge.classList.remove('hidden');
       } else {
         speedBadge.classList.add('hidden');
