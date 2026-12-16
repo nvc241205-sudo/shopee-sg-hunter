@@ -667,9 +667,31 @@ const SG_NICHE_SEED_BOOST = [
   [/phone|điện thoại|charger|sạc|cable/i, ['magsafe wireless power bank', 'gan 65w fast charger', 'magnetic phone tripod stand', 'retractable car charger', 'wireless charging station 3 in 1', 'bluetooth selfie stick tripod']],
   [/beauty|skincare|makeup|làm đẹp|mỹ phẩm/i, ['led makeup mirror rechargeable', 'rotating makeup organizer', 'facial cleansing brush electric', 'mini skincare fridge', 'hair straightener brush cordless', 'sonic facial massager']],
   [/clean|dọn dẹp|vệ sinh|vacuum|mop/i, ['electric spin scrubber', 'cordless handheld vacuum', 'flat spin mop bucket set', 'window glass cleaner magnetic', 'steam cleaner handheld', 'automatic soap dispenser']],
+  [/necklace|vòng cổ|dây chuyền|jewelry|trang sức|bracelet|vòng tay|earring|bông tai|ring|nhẫn/i, ['925 sterling silver necklace', '18k gold plated pendant necklace', 'freshwater pearl choker necklace', 'stainless steel waterproof necklace', 'minimalist layered gold necklace', 'zirconia heart pendant necklace']],
 ];
 
-const SUGGEST_JUNK_RE = /\b(near me|singapore|sg|shopee|lazada|amazon|qoo10|ikea|decathlon|courts|harvey norman|review|reviews|reddit|wiki|meaning|definition|how to|diy|recipe|salary|job|course|pdf|download|free|cheap|used|second hand|repair shop|service|mechanic|rental|hire)\b/i;
+const SUGGEST_JUNK_RE = /\b(near me|singapore|sg|shopee|lazada|amazon|qoo10|ikea|decathlon|courts|harvey norman|review|reviews|reddit|wiki|meaning|definition|how to|diy|recipe|salary|job|course|pdf|download|free|cheap|used|second hand|repair shop|service|mechanic|rental|hire|in chinese|in malay|in vietnamese|length guide|size guide|size chart|how to wear|history of|translation)\b/i;
+
+const FASHION_NICHE_RE = /necklace|vòng cổ|dây chuyền|jewelry|trang sức|bracelet|vòng tay|earring|bông tai|ring|nhẫn|dress|váy|shirt|áo|pants|quần|bag|túi|shoe|giày|hat|mũ|watch|đồng hồ|glasses|kính|scarf|khăn|fashion|thời trang|clothing/i;
+
+const FASHION_BUYER_MODIFIERS = [
+  '925 silver',
+  '18k gold plated',
+  'stainless steel',
+  'minimalist',
+  'vintage',
+  'pearl',
+  'layered',
+  'waterproof',
+  'pendant',
+  'gift set',
+  'luxury',
+  'trendy',
+  'for women',
+  'for men',
+  'korean style',
+  'dainty',
+];
 
 const ECOM_BUYER_MODIFIERS = [
   'organizer',
@@ -799,13 +821,19 @@ async function generateSmartKeywordsFallback(niche, keywordCount, fallbackReason
   }
   await Promise.all(Array.from({ length: Math.min(CONC, uniqueSeeds.length) }, () => suggestWorker()));
 
-  // 3. If user requested many keywords (e.g., 50-100), expand cleanly with high-converting buyer modifiers
+  // 3. If user requested many keywords (e.g., 50-100), expand cleanly with category-appropriate buyer modifiers
   if (keywords.length < keywordCount) {
     const basePool = [...enParts, ...uniqueSeeds].filter((s) => s.length >= 3 && s.split(/\s+/).length <= 3);
-    for (const mod of ECOM_BUYER_MODIFIERS) {
+    const activeMods = FASHION_NICHE_RE.test(combinedText) ? FASHION_BUYER_MODIFIERS : ECOM_BUYER_MODIFIERS;
+    for (const mod of activeMods) {
       for (const base of basePool) {
         if (keywords.length >= keywordCount) break;
-        const candidate = base.toLowerCase().includes(mod) ? `${base} pro` : `${mod} ${base}`;
+        const lowBase = base.toLowerCase();
+        const candidate = lowBase.includes(mod)
+          ? `${base} gift`
+          : /^for\s+/i.test(mod)
+          ? `${base} ${mod}`
+          : `${mod} ${base}`;
         addKw(candidate);
       }
       if (keywords.length >= keywordCount) break;
@@ -857,7 +885,7 @@ async function runStep1MuseKeywords(db, niche, keywordCount) {
           { role: 'user', content: prompt },
         ],
       }),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(65000),
     });
 
     if (!resp.ok) {
@@ -877,6 +905,7 @@ async function runStep1MuseKeywords(db, niche, keywordCount) {
         .replace(/\s*\([^)]*\)\s*$/g, '')
         .trim();
       if (!cleaned || cleaned.length < 2 || cleaned.length > 90) continue;
+      if (/^(here (are|is)|sure|certainly|below|list of)/i.test(cleaned) || /:\s*$/.test(cleaned)) continue;
       const low = cleaned.toLowerCase();
       if (!seen.has(low)) {
         seen.add(low);

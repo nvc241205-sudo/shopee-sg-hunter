@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.6.0",
-  "build": 11,
-  "releasedAt": "2026-12-15T08:41:53.510Z",
-  "notes": "Nang cap Buoc 4: Tu dieu toc thong minh chong qua tai API (tran an toan + tu giam/tang luong) & Tu dong chay Dot 2 cuu link rot + bao ro ti le dau/rot"
+  "version": "2.6.1",
+  "build": 12,
+  "releasedAt": "2026-12-16T04:40:48.229Z",
+  "notes": "Sua triet de loi Muse AI tich hop timeout (Delivery not confirmed): dung trang goc https://muse.ai/ + Desktop Chrome UA + loc tu khoa thong minh theo nganh"
 }

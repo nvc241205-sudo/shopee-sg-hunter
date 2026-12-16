@@ -10,6 +10,9 @@ const BUILTIN_STATE_KEY = 'muse_builtin_state_v1';
 const ESSENTIAL_MUSE_COOKIES = ['hatch_sess', 'hatch_gw', 'hatch_vml', 'hatch_native_auth_device'];
 const CDP_HEADLESS_PORT = 19215;
 const CDP_LOGIN_PORT = 19216;
+const MUSE_CHAT_URL = 'https://muse.ai/';
+const DESKTOP_CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
 // Verified muse.ai DOM polling script (ported from muse2api engine.py)
 const POLL_CHAT_JS = `(function(){
@@ -46,7 +49,10 @@ const RESET_THREAD_JS = `(function(){
     document.querySelector('button[aria-label*="停止"]')
   );
   var bodyTxt = document.body ? (document.body.innerText || '') : '';
-  var hasStuck = bodyTxt.indexOf('Still sending') !== -1 || bodyTxt.indexOf('Connecting...') !== -1;
+  var hasStuck =
+    bodyTxt.indexOf('Still sending') !== -1 ||
+    bodyTxt.indexOf('Connecting...') !== -1 ||
+    bodyTxt.indexOf('Delivery not confirmed') !== -1;
   if (hasStop || hasStuck) return true;
   return bubbleCount >= 18;
 })()`;
@@ -502,6 +508,8 @@ class BuiltinMuseEngine {
     await cdp.connect(12000);
     await cdp.send('Page.enable');
     await cdp.send('Network.enable');
+    // Override HeadlessChrome UA -> standard desktop Chrome so Muse.ai WebSocket gateway connects cleanly
+    await cdp.send('Network.setUserAgentOverride', { userAgent: DESKTOP_CHROME_UA }).catch(() => {});
 
     // Inject Muse.ai session cookies cleanly
     for (const c of cookies) {
@@ -518,15 +526,16 @@ class BuiltinMuseEngine {
       } catch (_) {}
     }
 
-    await cdp.send('Page.navigate', { url: 'https://muse.ai/thread/new' });
+    await cdp.send('Page.navigate', { url: MUSE_CHAT_URL });
     const waitEnd = Date.now() + 25000;
     let ready = false;
     while (Date.now() < waitEnd) {
       await sleep(300);
       try {
-        const ok = await cdp.evalJs("document.readyState === 'complete' && !!document.querySelector('textarea')", {
-          timeoutMs: 3000,
-        });
+        const ok = await cdp.evalJs(
+          "document.readyState === 'complete' && !!document.querySelector('textarea') && !/Connecting\\.\\.\\./.test(document.body?.innerText || '')",
+          { timeoutMs: 3000 }
+        );
         if (ok) {
           ready = true;
           break;
@@ -536,6 +545,14 @@ class BuiltinMuseEngine {
     if (!ready) {
       cdp.close();
       throw new Error('Muse.ai chưa tải được khung chat (có thể Cookie đã hết hạn — hãy bấm Đăng nhập Muse.ai lại).');
+    }
+
+    // Brief grace window for Muse.ai WebSocket (`Connected`) to settle on cold start
+    const connEnd = Date.now() + 6000;
+    while (Date.now() < connEnd) {
+      const isConn = await cdp.evalJs("/\\bConnected\\b/.test(document.body?.innerText || '')").catch(() => false);
+      if (isConn) break;
+      await sleep(250);
     }
 
     this.pageCdp = cdp;
@@ -553,15 +570,17 @@ class BuiltinMuseEngine {
   async _runChatTurn({ dataDir, cookies, prompt, timeoutMs }) {
     const cdp = await this.ensureBrowserPage(dataDir, cookies);
 
-    // Reset thread if needed
+    // Reset thread if needed (always use main root URL https://muse.ai/ so WebSocket stays Connected)
     const needsReset = await cdp.evalJs(RESET_THREAD_JS).catch(() => false);
     if (needsReset) {
-      await cdp.send('Page.navigate', { url: 'https://muse.ai/thread/new' });
+      await cdp.send('Page.navigate', { url: MUSE_CHAT_URL });
       const tEnd = Date.now() + 12000;
       while (Date.now() < tEnd) {
-        await sleep(200);
+        await sleep(250);
         const ready = await cdp
-          .evalJs("document.readyState === 'complete' && !!document.querySelector('textarea')")
+          .evalJs(
+            "document.readyState === 'complete' && !!document.querySelector('textarea') && /\\bConnected\\b/.test(document.body?.innerText || '')"
+          )
           .catch(() => false);
         if (ready) break;
       }
@@ -593,10 +612,11 @@ class BuiltinMuseEngine {
       return (ta.value || '').length;
     })(${JSON.stringify(String(prompt || ''))})`;
     await cdp.evalJs(setterJs);
+    await sleep(250);
 
     // Click Send button (or fallback to Enter key)
     let sent = false;
-    const clickEnd = Date.now() + 3500;
+    const clickEnd = Date.now() + 1200;
     while (Date.now() < clickEnd) {
       const st = await cdp.evalJs(`(function(){
         var btns = Array.prototype.slice.call(document.querySelectorAll('button,[role=button]'))
