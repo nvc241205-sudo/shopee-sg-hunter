@@ -113,6 +113,18 @@ export const SUGGEST_JUNK_RE =
 export const CONVERSATIONAL_JUNK_RE =
   /^(i'm|i am|im\s|you're|we're|it's|that's|who\s|what\s|why\s|how\s|where\s|when\s|is\s|are\s|was\s|were\s|want to\s|would you\s|done\b|here (are|is)\b|sure\b|certainly\b|below\b|list of\b|i added\b|i'll\s)/i;
 
+// Reject truncated autocomplete fragments like "car phone holder for 3", "... with", "... ccc"
+const TRUNCATED_FRAGMENT_RE =
+  /(?:\b(?:for|with|and|or|to|in|on|of|by|at|from|the|a|an|per|vs)\s*(?:\d{1,2}|[a-z])?|\s+ccc)$/i;
+
+// Niche-aware noise exclusion rules (e.g. adult car accessories shouldn't leak RC toy cars; phone shouldn't leak guitar)
+const NICHE_EXCLUDE_RULES = [
+  [/car|xe hơi|xe hoi|ô tô|o tô|oto|\bo to\b|phụ kiện xe|auto|vehicle/i, /\b(remote control|rc car|toy car|electric toy|diecast|hot wheels|lego|tamiya|stroller|baby walker|ride on|track set)\b/i],
+  [/phone|điện thoại|dien thoai|charger|sạc/i, /\b(electric guitar|guitar|toy phone|kids phone|dummy phone)\b/i],
+  [/pet|thú cưng|thu cung|chó|mèo|cat|dog/i, /\b(pet bottle|pet plastic|pet sheet|pet film|pet jar|pet tape|petite|peter|petroleum|petal)\b/i],
+  [/kitchen|bếp|nhà bếp|nha bep/i, /\b(toy kitchen|play kitchen|pretend play|dollhouse|kids kitchen|miniature kitchen)\b/i],
+];
+
 const VIETNAMESE_DIACRITIC_RE =
   /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 
@@ -168,6 +180,9 @@ function singularKey(phrase) {
 
 function hasRepeatedWordSpam(phrase) {
   const words = phrase.split(' ');
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === words[i - 1]) return true;
+  }
   if (words.length < 4) return false;
   const counts = new Map();
   for (const w of words) {
@@ -379,6 +394,8 @@ export async function generateShopeeTurboKeywords(niche, targetCount = 15, opts 
     return anchorRegexes.some((re) => re.test(kw));
   };
 
+  const activeExcludeRes = NICHE_EXCLUDE_RULES.filter(([nRe]) => nRe.test(combinedText)).map(([, exRe]) => exRe);
+
   // Map keyed by singularKey -> best { keyword, score, source }
   const poolMap = new Map();
   let shopeeHintCount = 0;
@@ -388,6 +405,8 @@ export async function generateShopeeTurboKeywords(niche, targetCount = 15, opts 
     const cleaned = normalizePhrase(kw);
     if (!cleaned || cleaned.length < 3 || cleaned.length > 68) return false;
     if (SUGGEST_JUNK_RE.test(cleaned) || CONVERSATIONAL_JUNK_RE.test(cleaned)) return false;
+    if (TRUNCATED_FRAGMENT_RE.test(cleaned)) return false;
+    if (activeExcludeRes.some((re) => re.test(cleaned))) return false;
     if (hasRepeatedWordSpam(cleaned)) return false;
     // Avoid 1-word overly generic root unless user asked for very few keywords or it's >= 6 chars
     const wordCount = cleaned.split(' ').length;
@@ -493,10 +512,47 @@ export async function generateShopeeTurboKeywords(niche, targetCount = 15, opts 
     }
   }
 
-  const ranked = [...poolMap.values()]
-    .sort((a, b) => b.score - a.score)
-    .map((x) => x.keyword)
-    .slice(0, desired);
+  // Apply Stem Diversity Cap: prevent 1 sub-product (e.g. 7x "car jump starter ...") from eating up the list!
+  const rootTokens = new Set(
+    enParts
+      .flatMap((p) => p.split(/\s+/))
+      .filter((w) => w.length >= 2)
+  );
+  const genericStemSkip = new Set(['for', 'with', 'and', 'the', 'mini', 'smart', 'portable', 'wireless', 'electric', 'rechargeable', 'foldable', 'waterproof', 'accessories', 'accessory', 'set', 'kit', 'new', 'pro', '2025', '2026']);
+  const computeProductStem = (kw) => {
+    const words = singularKey(kw)
+      .split(' ')
+      .filter((w) => w.length >= 2 && !rootTokens.has(w) && !genericStemSkip.has(w));
+    if (words.length >= 2) return `${words[0]} ${words[1]}`;
+    if (words.length === 1) return words[0];
+    return singularKey(kw).split(' ').slice(0, 2).join(' ');
+  };
+
+  const sortedPool = [...poolMap.values()].sort((a, b) => b.score - a.score);
+  const maxPerStem = desired <= 40 ? 2 : Math.max(2, Math.ceil(desired / 18));
+  const stemCounts = new Map();
+  const diversePick = [];
+  const overflow = [];
+
+  for (const item of sortedPool) {
+    const stem = computeProductStem(item.keyword);
+    const cur = stemCounts.get(stem) || 0;
+    if (cur < maxPerStem) {
+      stemCounts.set(stem, cur + 1);
+      diversePick.push(item.keyword);
+    } else {
+      overflow.push(item.keyword);
+    }
+    if (diversePick.length >= desired) break;
+  }
+  // Fill any shortfall from overflow so we always satisfy requested count
+  if (diversePick.length < desired) {
+    for (const kw of overflow) {
+      diversePick.push(kw);
+      if (diversePick.length >= desired) break;
+    }
+  }
+  const ranked = diversePick.slice(0, desired);
 
   if (!ranked.length) {
     throw new Error(`Không tìm được từ khóa Shopee SG hợp lệ cho "${niche}". Hãy thử nhập chủ đề rõ hơn.`);
@@ -511,6 +567,7 @@ export async function generateShopeeTurboKeywords(niche, targetCount = 15, opts 
     translatedNiche: enParts.join(', '),
     shopeeHintCount,
     googleFallbackCount,
+    distinctStems: stemCounts.size,
     elapsedMs: Date.now() - t0,
   };
 }

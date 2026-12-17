@@ -107,6 +107,7 @@ import {
   syncAllAccountsToPool,
   importExistingPoolToAccounts,
   importShopeeJsonEntries,
+  checkStorefrontCookieProxyPool,
 } from './shopee-cookie-sync.js';
 import {
   getAgentPipelineConfig,
@@ -1270,6 +1271,21 @@ export async function startServer(opts = {}) {
       if (req.method === 'POST' && pathname === '/api/shopee-accounts/import-from-pool') {
         const out = await importExistingPoolToAccounts(db);
         return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee/cookie-pool/health') {
+        const body = await readJsonBody(req);
+        try {
+          let rawText = String(body.storefrontPoolText ?? body.text ?? '');
+          if (!rawText.trim()) {
+            const resCfg = await getScraperResources(db);
+            rawText = String(resCfg.pools?.storefrontPoolText || '');
+          }
+          const out = await checkStorefrontCookieProxyPool(rawText);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/shopee-accounts/import-json') {

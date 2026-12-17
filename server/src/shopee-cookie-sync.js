@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { detectChromeExecutable } from './chrome-manager.js';
 import { getScraperResources, saveScraperResources } from './commission-engine.js';
 import { parseUniversalCookies } from './cookie-utils.js';
-import { normalizeProxyString } from './proxy-cookie-pool.js';
+import { normalizeProxyString, requestViaOptionalProxy } from './proxy-cookie-pool.js';
 
 const CDP_VERIFY_PORT = 19217;
 
@@ -1336,4 +1336,154 @@ export async function importExistingPoolToAccounts(db) {
     }
   }
   return { ok: true, imported };
+}
+
+/**
+ * 1-Click Storefront Cookie|Proxy Pool Health Check (100% safe — NEVER sends mismatched-IP requests to shopee.sg).
+ * Checks every line in parallel for:
+ *  - Essential session tokens (`SPC_U`, `SPC_ST`, `csrftoken`)
+ *  - Captcha verification certificate (`AC_CERT_D` — critical to avoid Shopee SG gate 418!)
+ *  - Proxy connectivity, latency (ms), exit IP & country via lightweight ip-api.com probe
+ */
+export async function checkStorefrontCookieProxyPool(rawPoolText) {
+  const lines = String(rawPoolText || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith('#'));
+
+  if (!lines.length) {
+    return {
+      ok: true,
+      total: 0,
+      readyCount: 0,
+      warnNoCertCount: 0,
+      warnNoProxyCount: 0,
+      deadCount: 0,
+      withProxyCount: 0,
+      withCertCount: 0,
+      results: [],
+    };
+  }
+
+  const parsedLines = lines.map((line, idx) => {
+    const norm = normalizeShopeeCookieHeader(line);
+    const header = norm.header || '';
+    const proxy = norm.proxy || '';
+    let proxyHost = '';
+    if (proxy) {
+      try {
+        const u = new URL(proxy);
+        proxyHost = `${u.hostname}:${u.port || '80'}`;
+      } catch (_) {
+        proxyHost = proxy.slice(0, 40);
+      }
+    }
+    return {
+      index: idx + 1,
+      rawLine: line,
+      spcU: extractSpcU(header) || '(guest)',
+      hasSpcSt: Boolean(extractCookieField(header, 'SPC_ST')),
+      hasCsrf: Boolean(extractCookieField(header, 'csrftoken')),
+      hasAcCertD: Boolean(extractCookieField(header, 'AC_CERT_D')),
+      cookieCount: norm.count || 0,
+      hasProxy: Boolean(proxy),
+      proxy,
+      proxyHost,
+    };
+  });
+
+  const anyHasProxy = parsedLines.some((p) => p.hasProxy);
+  const results = new Array(parsedLines.length);
+  let cursor = 0;
+  const CONC = Math.min(8, parsedLines.length);
+
+  await Promise.all(
+    Array.from({ length: CONC }, async () => {
+      while (cursor < parsedLines.length) {
+        const i = cursor++;
+        const p = parsedLines[i];
+        let proxyAlive = !p.hasProxy;
+        let latencyMs = 0;
+        let exitIp = '';
+        let countryCode = '';
+        let proxyError = '';
+
+        if (p.hasProxy) {
+          const t0 = Date.now();
+          try {
+            const resp = await requestViaOptionalProxy(
+              'http://ip-api.com/json?fields=status,countryCode,query',
+              { method: 'GET', proxy: p.proxy, timeoutMs: 6500 }
+            );
+            latencyMs = Date.now() - t0;
+            if (resp.ok) {
+              proxyAlive = true;
+              try {
+                const j = JSON.parse(resp.text);
+                exitIp = String(j?.query || '');
+                countryCode = String(j?.countryCode || '');
+              } catch (_) {}
+            } else {
+              proxyAlive = false;
+              proxyError = `HTTP ${resp.status}`;
+            }
+          } catch (e) {
+            latencyMs = Date.now() - t0;
+            proxyAlive = false;
+            proxyError = String(e?.message || 'Timeout').slice(0, 70);
+          }
+        }
+
+        let status = 'ready';
+        let note = '';
+        if (!p.hasSpcSt || p.cookieCount < 2) {
+          status = 'dead';
+          note = 'Thiếu SPC_ST (cookie chưa đăng nhập hoặc bị cắt)';
+        } else if (p.hasProxy && !proxyAlive) {
+          status = 'dead';
+          note = `Proxy chết / timeout (${proxyError || 'không kết nối được'})`;
+        } else if (anyHasProxy && !p.hasProxy) {
+          status = 'warn_no_proxy';
+          note = 'Không gắn Proxy (sẽ tự bị bỏ qua khi chạy để tránh lệch IP 418)';
+        } else if (!p.hasAcCertD) {
+          status = 'warn_no_cert';
+          note = 'Thiếu AC_CERT_D (chưa qua Captcha — dễ dính 418 nếu cào mạnh)';
+        } else {
+          status = 'ready';
+          note = p.hasProxy
+            ? `Sẵn sàng · AC_CERT_D OK · Proxy ${latencyMs}ms${exitIp ? ` (${exitIp} ${countryCode})` : ''}`
+            : 'Sẵn sàng · AC_CERT_D OK (IP máy)';
+        }
+
+        results[i] = {
+          index: p.index,
+          spcU: p.spcU,
+          cookieCount: p.cookieCount,
+          hasSpcSt: p.hasSpcSt,
+          hasCsrf: p.hasCsrf,
+          hasAcCertD: p.hasAcCertD,
+          hasProxy: p.hasProxy,
+          proxyHost: p.proxyHost,
+          proxyAlive,
+          latencyMs,
+          exitIp,
+          countryCode,
+          status,
+          note,
+        };
+      }
+    })
+  );
+
+  return {
+    ok: true,
+    total: results.length,
+    readyCount: results.filter((r) => r.status === 'ready').length,
+    warnNoCertCount: results.filter((r) => r.status === 'warn_no_cert').length,
+    warnNoProxyCount: results.filter((r) => r.status === 'warn_no_proxy').length,
+    deadCount: results.filter((r) => r.status === 'dead').length,
+    withProxyCount: results.filter((r) => r.hasProxy).length,
+    withCertCount: results.filter((r) => r.hasAcCertD).length,
+    results,
+  };
 }

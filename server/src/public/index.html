@@ -515,7 +515,7 @@
           </div>
 
           <!-- RIGHT CARD: COOKIE | PROXY POOLS -->
-          <div class="card ui-card-spacious">
+          <div class="card ui-card-spacious" style="min-width:0;">
             <div class="field-label-row" style="margin-bottom:4px;">
               <h3>Nguồn B — Bể Cookie | Proxy Shopee SG</h3>
               <div class="btn-group">
@@ -538,8 +538,9 @@
                 <label for="affPoolInput">2. <code>commissionCookies</code> — Cookie Affiliate SG riêng (Tuỳ chọn)</label>
                 <textarea id="affPoolInput" class="mono-input" rows="3" placeholder="Để trống nếu dùng chung Cookie ô 1..."></textarea>
               </div>
-              <div class="btn-group">
+              <div class="btn-group" style="flex-wrap:wrap;">
                 <button id="btnSaveAffPool" class="btn btn-primary btn-sm">Lưu Bể Cookie</button>
+                <button type="button" id="btnCheckStorefrontPool" class="btn btn-ghost btn-sm" title="Kiểm tra nhanh từng dòng: chứng chỉ Captcha AC_CERT_D, SPC_ST và độ trễ Proxy (an toàn 100%, không chạm shopee.sg)">🩺 Check dàn Cookie | Proxy</button>
                 <button type="button" id="btnOpenShopeeVerify" class="btn btn-ghost btn-sm" title="Mở cửa sổ Shopee.sg để bạn tự đăng nhập / giải xác minh, sau đó App tự hút toàn bộ Cookie mới nhất vào đúng nick">🔑 Mở Shopee.sg tự cập nhật Cookie</button>
                 <button type="button" id="btnCaptureShopeeVerify" class="btn btn-primary btn-sm hidden">📥 Hút Cookie vừa xác minh</button>
                 <button id="btnCheckLiveAffCookie" class="btn btn-ghost btn-sm">Check Live Cookie Affiliate</button>
@@ -547,6 +548,7 @@
                 <button id="btnClearAffPool" class="btn btn-ghost btn-sm">Xoá</button>
               </div>
               <div id="affPoolStatusMsg" class="status-msg"></div>
+              <div id="sfPoolHealthReport" class="hidden" style="margin-top:8px;max-width:100%;overflow-x:auto;"></div>
               <div id="shopeeVerifyStatusMsg" class="status-msg"></div>
             </div>
           </div>

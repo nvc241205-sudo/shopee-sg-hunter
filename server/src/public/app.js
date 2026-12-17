@@ -568,6 +568,122 @@
     }
   });
 
+  document.getElementById('btnCheckStorefrontPool')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnCheckStorefrontPool');
+    const msg = document.getElementById('affPoolStatusMsg');
+    const box = document.getElementById('sfPoolHealthReport');
+    const rawText = String(sfPoolInput?.value || '').trim();
+    if (!rawText) {
+      if (msg) {
+        msg.textContent = 'Ô Bể Cookie cào SP đang trống — hãy dán ít nhất 1 dòng Cookie | Proxy.';
+        msg.className = 'status-msg text-orange';
+      }
+      if (box) box.classList.add('hidden');
+      return;
+    }
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '⏳ Đang check...';
+    if (msg) {
+      msg.textContent = 'Đang kiểm tra song song AC_CERT_D & kết nối Proxy cho từng nick (an toàn 100%, không chạm shopee.sg)...';
+      msg.className = 'status-msg text-blue';
+    }
+    try {
+      const rep = await api('/api/shopee/cookie-pool/health', {
+        method: 'POST',
+        body: JSON.stringify({ storefrontPoolText: rawText }),
+      });
+      if (msg) {
+        const parts = [
+          `✓ ${rep.readyCount}/${rep.total} sẵn sàng (có AC_CERT_D)`,
+          rep.warnNoCertCount ? `⚠️ ${rep.warnNoCertCount} thiếu AC_CERT_D` : '',
+          rep.warnNoProxyCount ? `⚠️ ${rep.warnNoProxyCount} thiếu Proxy` : '',
+          rep.deadCount ? `❌ ${rep.deadCount} lỗi/chết` : '',
+        ].filter(Boolean);
+        msg.textContent = `Kết quả kiểm tra dàn Cookie | Proxy: ${parts.join(' · ')}`;
+        msg.className =
+          'status-msg ' + (rep.deadCount > 0 ? 'text-red' : rep.readyCount === rep.total ? 'text-green' : 'text-orange');
+      }
+      if (box) {
+        const rowsHtml = (rep.results || [])
+          .map((r) => {
+            const badge =
+              r.status === 'ready'
+                ? '<span class="badge badge-green">✓ Sẵn sàng</span>'
+                : r.status === 'dead'
+                ? '<span class="badge badge-red">❌ Lỗi</span>'
+                : '<span class="badge badge-orange">⚠️ Cảnh báo</span>';
+            const certCell = r.hasAcCertD
+              ? '<span class="text-green" style="font-weight:600;">✓ Có</span>'
+              : '<span class="text-orange">Thiếu</span>';
+            const prCell = r.hasProxy
+              ? `<div class="mono" style="font-size:11px;word-break:break-all;">${esc(r.proxyHost)}</div><div style="font-size:11px;">${
+                  r.proxyAlive
+                    ? `<span class="text-green">✓ ${r.latencyMs}ms${r.exitIp ? ` · ${esc(r.exitIp)} ${esc(r.countryCode || '')}` : ''}</span>`
+                    : '<span class="text-red">❌ Proxy chết</span>'
+                }</div>`
+              : '<span class="muted">Không Proxy</span>';
+            const noteExtra =
+              r.status === 'ready'
+                ? ''
+                : `<div class="prod-sub" style="margin-top:2px;white-space:normal;">${esc(r.note)}</div>`;
+            return `<tr>
+              <td>#${r.index}</td>
+              <td class="mono" style="font-size:11.5px;">${esc(r.spcU)}</td>
+              <td>${certCell}</td>
+              <td>${prCell}</td>
+              <td title="${esc(r.note)}">${badge}${noteExtra}</td>
+            </tr>`;
+          })
+          .join('');
+        const pruneBtnHtml =
+          rep.deadCount > 0
+            ? `<div style="margin-bottom:8px;display:flex;justify-content:flex-end;">
+                 <button type="button" id="btnPruneDeadSfLines" class="btn btn-ghost btn-xs">🧹 Lọc bỏ ${rep.deadCount} dòng lỗi/Proxy chết</button>
+               </div>`
+            : '';
+        box.innerHTML = `${pruneBtnHtml}<div class="table-wrap" style="max-height:220px;overflow:auto;"><table><thead><tr><th>#</th><th>SPC_U</th><th>AC_CERT_D</th><th>Proxy &amp; IP</th><th>Trạng thái</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+        box.classList.remove('hidden');
+
+        const pruneBtn = document.getElementById('btnPruneDeadSfLines');
+        if (pruneBtn) {
+          pruneBtn.addEventListener('click', () => {
+            const deadIndices = new Set((rep.results || []).filter((r) => r.status === 'dead').map((r) => r.index));
+            const rawLines = String(sfPoolInput.value || '')
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            let activeIdx = 0;
+            const kept = [];
+            for (const l of rawLines) {
+              if (l.startsWith('#')) {
+                kept.push(l);
+                continue;
+              }
+              activeIdx++;
+              if (!deadIndices.has(activeIdx)) kept.push(l);
+            }
+            sfPoolInput.value = kept.join('\n');
+            updatePoolCounters();
+            box.classList.add('hidden');
+            if (msg) {
+              msg.textContent = `🧹 Đã lọc bỏ ${deadIndices.size} dòng lỗi — còn ${kept.filter((l) => !l.startsWith('#')).length} dòng. Hãy bấm "Lưu Bể Cookie"!`;
+              msg.className = 'status-msg text-green';
+            }
+          });
+        }
+      }
+    } catch (e) {
+      if (msg) {
+        msg.textContent = '✕ Lỗi kiểm tra dàn Cookie | Proxy: ' + e.message;
+        msg.className = 'status-msg text-red';
+      }
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
   document.getElementById('btnCheckLiveAffCookie').addEventListener('click', async () => {
     const msg = document.getElementById('affPoolStatusMsg');
     const btn = document.getElementById('btnCheckLiveAffCookie');
@@ -1902,13 +2018,17 @@
         setUiAlert('agStatusAlert', 'info', msg, { running: true });
       } else if (st.status === 'completed') {
         const durTxt = st.elapsedMs ? ` trong ${formatDurationUi(st.elapsedMs)}` : '';
-        const stepPart = Array.isArray(st.steps)
-          ? st.steps
-              .filter((x) => Number(x.durationMs) > 0)
-              .map((x) => `B${x.num}: ${formatDurationUi(x.durationMs)}`)
-              .join(' · ')
-          : '';
-        const stepNote = stepPart ? ` (${stepPart})` : '';
+        const stepsArr = Array.isArray(st.steps) ? st.steps : [];
+        const dOf = (n) => Number(stepsArr.find((x) => x.num === n)?.durationMs) || 0;
+        const sParts = [];
+        if (dOf(1) > 0) sParts.push(`B1: ${formatDurationUi(dOf(1))}`);
+        if (dOf(2) > 0 || dOf(4) > 0) {
+          const par = [];
+          if (dOf(2) > 0) par.push(`B2 ${formatDurationUi(dOf(2))}`);
+          if (dOf(4) > 0) par.push(`B4 ${formatDurationUi(dOf(4))}`);
+          sParts.push(`song song ${par.join(' / ')}`);
+        }
+        const stepNote = sParts.length ? ` (${sParts.join(' · ')})` : '';
         const msg = `Hoàn tất lô 5 bước${durTxt}${stepNote}! Đã xuất ${Number(st.exportedCount || 0).toLocaleString()} SP (HH > $${st.minUsd} USD = S$${Number(st.minSgd || 1.35).toFixed(2)}) chuẩn flow-video-mau.xlsx.`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'success', msg);
