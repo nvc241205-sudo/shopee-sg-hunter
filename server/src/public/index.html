@@ -368,8 +368,10 @@
       <!-- CARD 2: 5-STEP STATUS CHIPS & PROGRESS -->
       <div class="card ui-card-spacious" style="margin-bottom:20px;">
         <div class="card-head" style="margin-bottom:14px;">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong id="agSummaryText" style="font-size:14.5px;">Sẵn sàng chạy quy trình tự động 5 bước.</strong>
+            <span id="agElapsedBadge" class="badge badge-blue hidden" title="Đồng hồ đo thời gian thực hiện từ lúc bắt đầu đến khi hoàn thành xong toàn bộ lô">⏱ 00:00</span>
+            <span id="agBatchTimerBadge" class="badge badge-gray hidden" title="Thời gian hoàn thành từng lô và ước tính thời gian còn lại">📦 —</span>
             <span id="agSpeedBadge" class="badge badge-blue hidden">0 SP/phút</span>
           </div>
           <div class="btn-group">

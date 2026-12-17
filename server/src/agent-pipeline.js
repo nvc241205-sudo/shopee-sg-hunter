@@ -340,12 +340,26 @@ function createEmptyAgentRun() {
     niche: '',
     currentStep: 0, // 1..5
     steps: [
-      { num: 1, name: 'Tìm từ khóa (Shopee SG Turbo)', status: 'pending', detail: '' },
-      { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '' },
-      { num: 3, name: 'Lọc Hoa hồng > 1 USD (SGD)', status: 'pending', detail: '' },
-      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '' },
-      { num: 5, name: 'Xuất file Excel Video AI (San pham)', status: 'pending', detail: '' },
+      { num: 1, name: 'Tìm từ khóa (Shopee SG Turbo)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 3, name: 'Lọc Hoa hồng > 1 USD (SGD)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 5, name: 'Xuất file Excel Video AI (San pham)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
     ],
+    batchTiming: {
+      searchBatchesDone: 0,
+      searchTotalMs: 0,
+      searchLastMs: 0,
+      commBatchesDone: 0,
+      commTotalMs: 0,
+      commLastMs: 0,
+      imgBatchesDone: 0,
+      imgTotalMs: 0,
+      imgLastMs: 0,
+      imgAvgMs: 0,
+      etaMs: 0,
+      remainingImgCount: 0,
+    },
     keywords: [],
     keywordSource: 'shopee_turbo',
     preFilteredSavedCount: 0,
@@ -428,9 +442,32 @@ function appendAgentLog(run, text, level = 'info') {
   if (run.logs.length > 200) run.logs = run.logs.slice(-200);
 }
 
+function formatDurationVi(ms) {
+  const safe = Math.max(0, Number(ms) || 0);
+  if (safe < 60000) return `${(safe / 1000).toFixed(1)}s`;
+  const totalSec = Math.round(safe / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (h > 0) return `${h}g ${pad(m)}p ${pad(s)}s`;
+  return `${pad(m)}p ${pad(s)}s`;
+}
+
 function updateAgentStepStatus(run, num, status, detail = '') {
   const s = run.steps.find((x) => x.num === num);
   if (s) {
+    const now = Date.now();
+    if (status === 'running' && !s.startedAt) {
+      s.startedAt = now;
+    }
+    if (status === 'done' || status === 'error') {
+      if (!s.startedAt) s.startedAt = run.startedAt || now;
+      s.finishedAt = now;
+      s.durationMs = Math.max(10, s.finishedAt - s.startedAt);
+    } else if (status === 'running' && s.startedAt) {
+      s.durationMs = Math.max(0, now - s.startedAt);
+    }
     s.status = status;
     if (detail !== undefined) s.detail = String(detail);
   }
@@ -444,6 +481,20 @@ function refreshRunSpeedMetrics(run, doneCount = 0) {
   run.elapsedMs = elapsedMs;
   const effectiveCount = Math.max(doneCount, run.assetsOkCount || 0, run.exportedCount || 0);
   run.speedPerMin = Math.round((effectiveCount / (elapsedMs / 60000)) || 0);
+  if (run.batchTiming) {
+    const remaining = Math.max(0, Number(run.batchTiming.remainingImgCount) || 0);
+    if (run.status === 'running' && remaining > 0) {
+      const ratePerMs = effectiveCount > 0 ? effectiveCount / elapsedMs : 0;
+      if (ratePerMs > 0) {
+        run.batchTiming.etaMs = Math.round(remaining / ratePerMs);
+      } else if (run.batchTiming.imgAvgMs > 0) {
+        const effBatch = Math.max(1, Number(run.imgConcurrency) || 1);
+        run.batchTiming.etaMs = Math.round((remaining / (effBatch * 8)) * run.batchTiming.imgAvgMs);
+      }
+    } else if (run.status !== 'running') {
+      run.batchTiming.etaMs = 0;
+    }
+  }
 }
 
 function formatStamp() {
@@ -519,9 +570,17 @@ export function getAgentPipelineState(workspaceId = 'default', opts = {}) {
   }
   const lite = Boolean(opts && opts.lite);
   const rawItems = Array.isArray(cur.outputItems) ? cur.outputItems : [];
+  const nowLive = Date.now();
   const base = {
     ...cur,
-    steps: cur.steps.map((s) => ({ ...s })),
+    steps: cur.steps.map((s) => ({
+      ...s,
+      durationMs:
+        s.status === 'running' && s.startedAt
+          ? Math.max(0, nowLive - s.startedAt)
+          : Number(s.durationMs) || 0,
+    })),
+    batchTiming: cur.batchTiming ? { ...cur.batchTiming } : null,
     logs: cur.logs.slice(-120),
     queue: getQueueState(workspaceId),
     checkpoint: getCheckpointSummary(workspaceId),
@@ -1739,12 +1798,26 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     niche: niche || manualKeywords.join(', ') || resumeKeywords.join(', '),
     currentStep: 1,
     steps: [
-      { num: 1, name: step1Name, status: 'pending', detail: '' },
-      { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '' },
-      { num: 3, name: `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)`, status: 'pending', detail: '' },
-      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '' },
-      { num: 5, name: `Xuất Excel Video AI (sheet "${sheetName}")`, status: 'pending', detail: '' },
+      { num: 1, name: step1Name, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 3, name: `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 5, name: `Xuất Excel Video AI (sheet "${sheetName}")`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
     ],
+    batchTiming: {
+      searchBatchesDone: 0,
+      searchTotalMs: 0,
+      searchLastMs: 0,
+      commBatchesDone: 0,
+      commTotalMs: 0,
+      commLastMs: 0,
+      imgBatchesDone: 0,
+      imgTotalMs: 0,
+      imgLastMs: 0,
+      imgAvgMs: 0,
+      etaMs: 0,
+      remainingImgCount: 0,
+    },
     keywords: [],
     keywordSource,
     preFilteredSavedCount: 0,
@@ -2255,6 +2328,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             }
 
             for (const p of batchProds) inFlightProducts.add(p);
+            const imgBatchT0 = Date.now();
 
             const prepared = batchProds.map((prod) => {
               const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
@@ -2308,19 +2382,34 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             if (enriched.length - lastPartialSavedCount >= 50) {
               writePartialExcelSafe();
             }
+            const imgBatchElapsedMs = Math.max(10, Date.now() - imgBatchT0);
+            if (batchDoneCount > 0 && agentRun.batchTiming) {
+              agentRun.batchTiming.imgBatchesDone++;
+              agentRun.batchTiming.imgTotalMs += imgBatchElapsedMs;
+              agentRun.batchTiming.imgLastMs = imgBatchElapsedMs;
+              agentRun.batchTiming.imgAvgMs = Math.round(
+                agentRun.batchTiming.imgTotalMs / agentRun.batchTiming.imgBatchesDone
+              );
+              agentRun.batchTiming.remainingImgCount = assetQueue.length + inFlightProducts.size;
+            }
             maybeSaveCheckpoint(false);
             updateStep4StatsAndCard();
 
             if (batchDoneCount > 0) {
               const epLabel = imageApiEndpoints.length > 1 ? ` [Node #${epEntry.epIdx + 1}]` : '';
+              const bTimeStr = (imgBatchElapsedMs / 1000).toFixed(1) + 's';
+              const avgTimeStr =
+                agentRun.batchTiming?.imgAvgMs > 0
+                  ? ` · TB ${(agentRun.batchTiming.imgAvgMs / 1000).toFixed(1)}s/lô`
+                  : '';
               if (batchFailCount > 0) {
                 logAgent(
-                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ⚠️ Lô ${batchOkCount}/${batchDoneCount} SP đậu · ${batchFailCount} rớt (đưa vào Đợt 2 cứu) · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}%)`,
+                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ⚠️ Lô ${batchOkCount}/${batchDoneCount} SP đậu trong ${bTimeStr}${avgTimeStr} · ${batchFailCount} rớt (đưa vào Đợt 2 cứu) · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}%)`,
                   'warn'
                 );
               } else {
                 logAgent(
-                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ✓ Lô ${batchOkCount}/${batchDoneCount} SP đậu · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}% · ${agentRun.speedPerMin} SP/phút · 💾 đã lưu tạm)`,
+                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ✓ Lô ${batchOkCount}/${batchDoneCount} SP đậu trong ${bTimeStr}${avgTimeStr} · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}% · ${agentRun.speedPerMin} SP/phút · 💾 đã lưu tạm)`,
                   'ok'
                 );
               }
@@ -2592,6 +2681,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
             let commRes = null;
             let commErr = null;
+            const commBatchT0 = Date.now();
             for (let attempt = 1; attempt <= 3; attempt++) {
               if (agentRun.stopRequested || stopProducingEarly) break;
               await partnerSem.acquire(true);
@@ -2716,6 +2806,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 flushPendingCommCache().catch(() => {});
               }
             }
+            const commElapsedMs = Math.max(10, Date.now() - commBatchT0);
+            if (agentRun.batchTiming) {
+              agentRun.batchTiming.commBatchesDone++;
+              agentRun.batchTiming.commTotalMs += commElapsedMs;
+              agentRun.batchTiming.commLastMs = commElapsedMs;
+            }
             if (batchQualified > 0) {
               notifyAssetWorkers();
             }
@@ -2723,7 +2819,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             updateTurboStep2And3Cards();
 
             logAgent(
-              `  💰 [Pha 2C] Check HH lô ${batch.length} SP sạch → ${batchWithComm} có HH · +${batchQualified} đạt > $${minUsd} USD (đẩy thẳng sang B4)`,
+              `  💰 [Pha 2C] Check HH lô ${batch.length} SP sạch xong trong ${(commElapsedMs / 1000).toFixed(1)}s → ${batchWithComm} có HH · +${batchQualified} đạt > $${minUsd} USD (đẩy thẳng sang B4)`,
               'ok'
             );
 
@@ -2760,6 +2856,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             let searchItems = [];
             let netFailed = false;
             let hit418Gate = false;
+            const searchBatchT0 = Date.now();
             inFlightSearchCount++;
             try {
               for (let attempt = 1; attempt <= 3; attempt++) {
@@ -2962,9 +3059,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             if (batchQueuedForComm > 0) notifyCommWorkers();
             updateTurboStep2And3Cards();
 
+            const searchElapsedMs = Math.max(10, Date.now() - searchBatchT0);
+            if (agentRun.batchTiming) {
+              agentRun.batchTiming.searchBatchesDone++;
+              agentRun.batchTiming.searchTotalMs += searchElapsedMs;
+              agentRun.batchTiming.searchLastMs = searchElapsedMs;
+            }
             const savedPct = batchRaw > 0 ? Math.round(((batchPreFiltered + batchCacheHits) / batchRaw) * 100) : 0;
             logAgent(
-              `  ⚡ [Pha 2A+2B ${kwDoneCount}/${keywords.length}] ${kwLabel} → +${batchRaw} link thô · cắt ${batchPreFiltered} rác${batchCacheHits ? ` + ${batchCacheHits} cache HH` : ''} (-${savedPct}% tải HH) → gửi ${batchQueuedForComm} SP sạch check HH`,
+              `  ⚡ [Pha 2A+2B ${kwDoneCount}/${keywords.length}] ${kwLabel} xong trong ${(searchElapsedMs / 1000).toFixed(1)}s → +${batchRaw} link thô · cắt ${batchPreFiltered} rác${batchCacheHits ? ` + ${batchCacheHits} cache HH` : ''} (-${savedPct}% tải HH) → gửi ${batchQueuedForComm} SP sạch check HH`,
               'info'
             );
 
@@ -3388,11 +3491,23 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       agentRun.status = 'completed';
       agentRun.finishedAt = Date.now();
+      if (agentRun.batchTiming) {
+        agentRun.batchTiming.remainingImgCount = 0;
+        agentRun.batchTiming.etaMs = 0;
+      }
       refreshRunSpeedMetrics(agentRun, readyForVideo.length);
-      const secText = (agentRun.elapsedMs / 1000).toFixed(1);
-      setStepStatus(5, 'done', `${readyForVideo.length} SP → ${stampedName} (${secText}s)`);
+      const totalDurLabel = formatDurationVi(agentRun.elapsedMs);
+      setStepStatus(5, 'done', `${readyForVideo.length} SP → ${stampedName} (⏱ ${totalDurLabel})`);
+      const stepBreakdown = agentRun.steps
+        .filter((s) => Number(s.durationMs) > 0)
+        .map((s) => `B${s.num}: ${formatDurationVi(s.durationMs)}`)
+        .join(' · ');
+      const avgBatchNote =
+        agentRun.batchTiming?.imgBatchesDone > 0
+          ? ` · ${agentRun.batchTiming.imgBatchesDone} lô ảnh (TB ${(agentRun.batchTiming.imgAvgMs / 1000).toFixed(1)}s/lô)`
+          : '';
       logAgent(
-        `🏁 HOÀN TẤT 5 BƯỚC trong ${secText}s (~${agentRun.speedPerMin} SP/phút · ${agentRun.cacheHits} cache hit)! Đã xuất ${readyForVideo.length} SP → ${stampedPath}`,
+        `🏁 HOÀN TẤT LÔ TRONG ${totalDurLabel} (${stepBreakdown}${avgBatchNote} · ~${agentRun.speedPerMin} SP/phút · ${agentRun.cacheHits} cache hit)! Đã xuất ${readyForVideo.length} SP → ${stampedPath}`,
         'ok'
       );
 
@@ -3421,7 +3536,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       agentRun.finishedAt = Date.now();
       refreshRunSpeedMetrics(agentRun, agentRun.assetsOkCount);
       for (const s of agentRun.steps) {
-        if (s.status === 'running') s.status = agentRun.stopRequested ? 'stopped' : 'error';
+        if (s.status === 'running') {
+          s.finishedAt = agentRun.finishedAt;
+          if (s.startedAt) s.durationMs = Math.max(10, s.finishedAt - s.startedAt);
+          s.status = agentRun.stopRequested ? 'stopped' : 'error';
+        }
       }
       logAgent(`❌ Dừng/Lỗi quy trình: ${agentRun.error}`, 'err');
       if (cpInfo.saved) {

@@ -1872,6 +1872,26 @@
       }
     }
 
+    function formatDurationUi(ms) {
+      const safe = Math.max(0, Number(ms) || 0);
+      if (safe < 60000) return `${(safe / 1000).toFixed(1)}s`;
+      const totalSec = Math.round(safe / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      if (h > 0) return `${h}g ${pad(m)}p ${pad(s)}s`;
+      return `${pad(m)}p ${pad(s)}s`;
+    }
+    function formatClockUi(ms) {
+      const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
     const sumEl = document.getElementById('agSummaryText');
     if (sumEl) {
       const qPrefix = qRunning ? `[Hàng đợi ngách ${st.queue.currentIndex || 1}/${st.queue.total || 1}] ` : '';
@@ -1881,8 +1901,15 @@
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'info', msg, { running: true });
       } else if (st.status === 'completed') {
-        const sec = st.elapsedMs ? ` trong ${(st.elapsedMs / 1000).toFixed(1)}s` : '';
-        const msg = `Hoàn tất 5 bước${sec}! Đã xuất ${Number(st.exportedCount || 0).toLocaleString()} SP (HH > $${st.minUsd} USD = S$${Number(st.minSgd || 1.35).toFixed(2)}) chuẩn flow-video-mau.xlsx.`;
+        const durTxt = st.elapsedMs ? ` trong ${formatDurationUi(st.elapsedMs)}` : '';
+        const stepPart = Array.isArray(st.steps)
+          ? st.steps
+              .filter((x) => Number(x.durationMs) > 0)
+              .map((x) => `B${x.num}: ${formatDurationUi(x.durationMs)}`)
+              .join(' · ')
+          : '';
+        const stepNote = stepPart ? ` (${stepPart})` : '';
+        const msg = `Hoàn tất lô 5 bước${durTxt}${stepNote}! Đã xuất ${Number(st.exportedCount || 0).toLocaleString()} SP (HH > $${st.minUsd} USD = S$${Number(st.minSgd || 1.35).toFixed(2)}) chuẩn flow-video-mau.xlsx.`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'success', msg);
       } else if (st.status === 'error') {
@@ -1890,7 +1917,8 @@
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'error', msg);
       } else if (st.status === 'stopped') {
-        const msg = 'Đã dừng quy trình AI Agent theo yêu cầu.';
+        const durTxt = st.elapsedMs ? ` (đã chạy ${formatDurationUi(st.elapsedMs)})` : '';
+        const msg = `Đã dừng quy trình AI Agent theo yêu cầu${durTxt}.`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'warning', msg);
       } else {
@@ -1898,10 +1926,63 @@
       }
     }
 
+    // Live Stopwatch Badge (#agElapsedBadge) & Batch Completion Timer Badge (#agBatchTimerBadge)
+    const elapsedBadge = document.getElementById('agElapsedBadge');
+    if (elapsedBadge) {
+      if (window.__agStopwatchTimer) {
+        clearInterval(window.__agStopwatchTimer);
+        window.__agStopwatchTimer = null;
+      }
+      if (isRunning && st.startedAt) {
+        const syncLiveClock = () => {
+          const liveMs = Math.max(0, Date.now() - Number(st.startedAt));
+          elapsedBadge.textContent = `⏱ Đang chạy: ${formatClockUi(liveMs)}`;
+        };
+        elapsedBadge.className = 'badge badge-blue mono';
+        syncLiveClock();
+        window.__agStopwatchTimer = setInterval(syncLiveClock, 1000);
+      } else if (st.status === 'completed' && st.elapsedMs > 0) {
+        elapsedBadge.className = 'badge badge-green mono';
+        elapsedBadge.textContent = `🏁 Hoàn thành lô: ${formatDurationUi(st.elapsedMs)}`;
+      } else if ((st.status === 'stopped' || st.status === 'error') && st.elapsedMs > 0) {
+        elapsedBadge.className = 'badge badge-gray mono';
+        elapsedBadge.textContent = `⏱ Đã chạy: ${formatDurationUi(st.elapsedMs)}`;
+      } else {
+        elapsedBadge.classList.add('hidden');
+      }
+    }
+
+    const batchBadge = document.getElementById('agBatchTimerBadge');
+    if (batchBadge) {
+      const bt = st.batchTiming || null;
+      if (bt && (bt.imgBatchesDone > 0 || bt.searchBatchesDone > 0 || bt.commBatchesDone > 0)) {
+        const parts = [];
+        if (bt.imgBatchesDone > 0) {
+          const lastS = (bt.imgLastMs / 1000).toFixed(1);
+          const avgS = (bt.imgAvgMs / 1000).toFixed(1);
+          parts.push(
+            isRunning
+              ? `📦 Lô ảnh #${bt.imgBatchesDone}: ${lastS}s (TB ${avgS}s/lô)`
+              : `📦 Xong ${bt.imgBatchesDone} lô ảnh · TB ${avgS}s/lô`
+          );
+        } else if (bt.commBatchesDone > 0) {
+          parts.push(`💰 Lô HH #${bt.commBatchesDone}: ${(bt.commLastMs / 1000).toFixed(1)}s`);
+        } else if (bt.searchBatchesDone > 0) {
+          parts.push(`⚡ Lô link #${bt.searchBatchesDone}: ${(bt.searchLastMs / 1000).toFixed(1)}s`);
+        }
+        if (isRunning && bt.etaMs > 0 && bt.remainingImgCount > 0) {
+          parts.push(`⏳ Còn ~${formatDurationUi(bt.etaMs)}`);
+        }
+        batchBadge.textContent = parts.join(' · ');
+        batchBadge.className = isRunning ? 'badge badge-blue' : 'badge badge-gray';
+      } else {
+        batchBadge.classList.add('hidden');
+      }
+    }
+
     const speedBadge = document.getElementById('agSpeedBadge');
     if (speedBadge) {
       if ((st.status === 'running' || st.status === 'completed') && (st.speedPerMin > 0 || st.elapsedMs > 0)) {
-        const sec = (Number(st.elapsedMs || 0) / 1000).toFixed(1);
         const cacheTxt = st.cacheHits > 0 ? ` · Cache: ${st.cacheHits}` : '';
         const activeThr = Number(st.activeImgWorkers || st.imgConcurrency || 0);
         const reqThr = Number(st.imgConcurrency || 0);
@@ -1924,7 +2005,7 @@
           st.cdpOkCount > 0 || st.apiOkCount > 0
             ? ` · ${st.cdpOkCount > 0 ? `CDP:${st.cdpOkCount}` : ''}${st.cdpOkCount > 0 && st.apiOkCount > 0 ? '+' : ''}${st.apiOkCount > 0 ? `API:${st.apiOkCount}` : ''}`
             : '';
-        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút · ${sec}s${thrTxt}${rateTxt}${splitTxt}${rescueTxt}${cacheTxt}`;
+        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút${thrTxt}${rateTxt}${splitTxt}${rescueTxt}${cacheTxt}`;
         speedBadge.classList.remove('hidden');
       } else {
         speedBadge.classList.add('hidden');
@@ -1974,9 +2055,14 @@
               : s.status === 'error'
               ? '<span class="emj emj-wiggle" aria-hidden="true">❌</span> Lỗi'
               : 'Chờ';
+          const durPill =
+            Number(s.durationMs) > 0
+              ? `<span class="mono muted" style="font-size:11px;font-weight:600;margin-left:auto;">⏱ ${esc(formatDurationUi(s.durationMs))}</span>`
+              : '';
           return `<div class="ag-step-card ${cardCls}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
               <strong style="font-size:12px;">Bước ${s.num}</strong>
+              ${durPill}
               <span class="badge ${badgeCls}">${statusLbl}</span>
             </div>
             <div style="font-size:12.5px;font-weight:600;line-height:1.35;">${esc(s.name)}</div>
