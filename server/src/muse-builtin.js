@@ -14,7 +14,7 @@ const MUSE_CHAT_URL = 'https://muse.ai/';
 const DESKTOP_CHROME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
-// Verified muse.ai DOM polling script (ported from muse2api engine.py)
+// Verified muse.ai DOM polling script (captures ALL assistant bubbles so multi-bubble replies never lose the keyword list)
 const POLL_CHAT_JS = `(function(){
   var els = Array.prototype.slice.call(document.querySelectorAll('*')).filter(function(e){
     var s = getComputedStyle(e);
@@ -25,14 +25,16 @@ const POLL_CHAT_JS = `(function(){
   var scope = document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]') || document.body;
   var bs = Array.prototype.slice.call(scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'))
     .filter(function(b){ return /hatch-agent-bubble-bg/.test(b.className || ''); });
-  var nonEmpty = bs.filter(function(b){ return ((b.innerText || '').trim().length) > 0; });
-  var txt = nonEmpty.length ? (nonEmpty[nonEmpty.length - 1].innerText || '').trim() : '';
+  var nonEmpty = bs
+    .map(function(b){ return (b.innerText || '').trim(); })
+    .filter(function(t){ return t.length > 0; });
+  var txt = nonEmpty.length ? nonEmpty[nonEmpty.length - 1] : '';
   var stop = !!(
     document.querySelector('[data-testid="hatch-composer-stop-button"]') ||
     document.querySelector('button[aria-label*="Stop" i]') ||
     document.querySelector('button[aria-label*="停止"]')
   );
-  return JSON.stringify({ cnt: nonEmpty.length, total: bs.length, txt: txt, stop: stop });
+  return JSON.stringify({ cnt: nonEmpty.length, total: bs.length, txt: txt, texts: nonEmpty, stop: stop });
 })()`;
 
 const RESET_THREAD_JS = `(function(){
@@ -54,7 +56,7 @@ const RESET_THREAD_JS = `(function(){
     bodyTxt.indexOf('Connecting...') !== -1 ||
     bodyTxt.indexOf('Delivery not confirmed') !== -1;
   if (hasStop || hasStuck) return true;
-  return bubbleCount >= 18;
+  return bubbleCount >= 12;
 })()`;
 
 function sleep(ms) {
@@ -547,13 +549,16 @@ class BuiltinMuseEngine {
       throw new Error('Muse.ai chưa tải được khung chat (có thể Cookie đã hết hạn — hãy bấm Đăng nhập Muse.ai lại).');
     }
 
-    // Brief grace window for Muse.ai WebSocket (`Connected`) to settle on cold start
-    const connEnd = Date.now() + 6000;
+    // Brief grace window for Muse.ai WebSocket (`Idle` / `Connected`) to settle on cold start
+    const connEnd = Date.now() + 8000;
     while (Date.now() < connEnd) {
-      const isConn = await cdp.evalJs("/\\bConnected\\b/.test(document.body?.innerText || '')").catch(() => false);
+      const isConn = await cdp
+        .evalJs("!/Connecting\\.\\.\\./.test(document.body?.innerText || '') && /\\b(Idle|Connected)\\b/.test(document.body?.innerText || '')")
+        .catch(() => false);
       if (isConn) break;
       await sleep(250);
     }
+    await sleep(1200);
 
     this.pageCdp = cdp;
     this.cookieHash = cHash;
@@ -570,20 +575,27 @@ class BuiltinMuseEngine {
   async _runChatTurn({ dataDir, cookies, prompt, timeoutMs }) {
     const cdp = await this.ensureBrowserPage(dataDir, cookies);
 
-    // Reset thread if needed (always use main root URL https://muse.ai/ so WebSocket stays Connected)
+    // Clear any stuck stop-button or failed delivery state cleanly before sending
     const needsReset = await cdp.evalJs(RESET_THREAD_JS).catch(() => false);
     if (needsReset) {
+      await cdp
+        .evalJs(
+          "(document.querySelector('[data-testid=\"hatch-composer-stop-button\"]') || document.querySelector('button[aria-label*=\"Stop\" i]'))?.click()"
+        )
+        .catch(() => {});
+      await sleep(300);
       await cdp.send('Page.navigate', { url: MUSE_CHAT_URL });
-      const tEnd = Date.now() + 12000;
+      const tEnd = Date.now() + 15000;
       while (Date.now() < tEnd) {
         await sleep(250);
         const ready = await cdp
           .evalJs(
-            "document.readyState === 'complete' && !!document.querySelector('textarea') && /\\bConnected\\b/.test(document.body?.innerText || '')"
+            "document.readyState === 'complete' && !!document.querySelector('textarea') && !/Connecting\\.\\.\\./.test(document.body?.innerText || '') && /\\b(Idle|Connected)\\b/.test(document.body?.innerText || '')"
           )
           .catch(() => false);
         if (ready) break;
       }
+      await sleep(1500);
     }
 
     const poll = async () => {
@@ -591,10 +603,11 @@ class BuiltinMuseEngine {
         const raw = await cdp.evalJs(POLL_CHAT_JS, { timeoutMs: 6000 });
         if (raw) {
           const d = JSON.parse(raw);
-          return { cnt: Number(d.cnt || 0), txt: String(d.txt || '').trim(), stop: Boolean(d.stop) };
+          const texts = Array.isArray(d.texts) ? d.texts.map((s) => String(s || '').trim()).filter(Boolean) : [];
+          return { cnt: Number(d.cnt || 0), txt: String(d.txt || '').trim(), texts, stop: Boolean(d.stop) };
         }
       } catch (_) {}
-      return { cnt: 0, txt: '', stop: false };
+      return { cnt: 0, txt: '', texts: [], stop: false };
     };
 
     const base = await poll();
@@ -612,49 +625,76 @@ class BuiltinMuseEngine {
       return (ta.value || '').length;
     })(${JSON.stringify(String(prompt || ''))})`;
     await cdp.evalJs(setterJs);
-    await sleep(250);
+    await sleep(300);
 
-    // Click Send button (or fallback to Enter key)
+    // Click Send button (supports fixed-position div[role=button] where offsetParent can be null!)
     let sent = false;
-    const clickEnd = Date.now() + 1200;
+    const clickEnd = Date.now() + 2000;
     while (Date.now() < clickEnd) {
       const st = await cdp.evalJs(`(function(){
         var btns = Array.prototype.slice.call(document.querySelectorAll('button,[role=button]'))
-          .filter(function(x){ return x.offsetParent !== null; });
+          .filter(function(x){
+            var r = x.getBoundingClientRect ? x.getBoundingClientRect() : null;
+            return r && r.width > 0 && r.height > 0;
+          });
         var b = btns.find(function(x){
           return /发送|send/i.test(x.getAttribute('aria-label') || '') ||
                  /发送|send/i.test(x.getAttribute('data-testid') || '') ||
-                 /send/i.test(x.innerText || '');
+                 /^send$/i.test((x.innerText || '').trim());
         });
         if (!b) return 'none';
-        if (b.disabled) return 'disabled';
+        if (b.disabled || b.getAttribute('aria-disabled') === 'true') return 'disabled';
         b.click();
         return 'clicked';
       })()`);
       if (st === 'clicked') {
-        sent = true;
-        break;
+        await sleep(350);
+        const remLen = await cdp.evalJs("(document.querySelector('textarea')?.value || '').trim().length").catch(() => 0);
+        if (remLen === 0) {
+          sent = true;
+          break;
+        }
       }
-      await sleep(120);
+      await sleep(150);
     }
     if (!sent) {
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await cdp.evalJs("document.querySelector('textarea')?.focus()").catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await sleep(250);
+      await cdp.evalJs(`(function(){
+        var b = document.querySelector('[aria-label="Send"], button[aria-label*="Send" i]');
+        if (b && !b.disabled) b.click();
+      })()`).catch(() => {});
     }
 
-    // Poll until agent reply completes and stabilizes for 2.0s
-    const deadline = Date.now() + timeoutMs;
+    // Poll until agent reply completes and stabilizes for 2.0s.
+    // Concatenate ALL new assistant bubbles added after base.cnt so multi-bubble replies never drop the keyword list!
+    const sentAt = Date.now();
+    const deadline = sentAt + timeoutMs;
     let latest = '';
     let stableSince = 0;
     while (Date.now() < deadline) {
-      await sleep(220);
+      await sleep(250);
       const cur = await poll();
-      if (!cur.txt || (cur.cnt <= base.cnt && cur.txt === base.txt)) {
+      const newBubbles = cur.cnt > base.cnt ? cur.texts.slice(base.cnt) : [];
+      const combined = newBubbles.length ? newBubbles.join('\n\n').trim() : cur.txt;
+      if (!combined || (cur.cnt <= base.cnt && cur.txt === base.txt)) {
+        // Fail fast if Muse.ai WebSocket gets stuck in "Still sending" / "Delivery not confirmed" for > 12s
+        if (Date.now() - sentAt > 12000) {
+          const isStuckSend = await cdp
+            .evalJs("/Still sending|Delivery not confirmed/.test(document.body?.innerText || '')")
+            .catch(() => false);
+          if (isStuckSend) {
+            this.resetSession();
+            throw new Error('Muse AI chưa xác nhận gửi tin (Still sending) — tự chuyển bộ sinh từ khóa SG tích hợp.');
+          }
+        }
         stableSince = 0;
         continue;
       }
-      if (cur.txt !== latest) {
-        latest = cur.txt;
+      if (combined !== latest) {
+        latest = combined;
         stableSince = 0;
       }
       if (cur.stop) {
