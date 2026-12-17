@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.6.1",
-  "build": 12,
-  "releasedAt": "2026-12-16T04:40:48.229Z",
-  "notes": "Sua triet de loi Muse AI tich hop timeout (Delivery not confirmed): dung trang goc https://muse.ai/ + Desktop Chrome UA + loc tu khoa thong minh theo nganh"
+  "version": "2.7.0",
+  "build": 13,
+  "releasedAt": "2026-12-17T01:51:30.242Z",
+  "notes": "Chong 418 khac IP: Cau noi Proxy tu dong xac thuc cho trinh duyet giai Captcha trung 100% IP voi luc cao + nut Gan Proxy nhanh tren tung nick"
 }

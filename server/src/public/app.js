@@ -2422,7 +2422,13 @@
               ${a.password ? `<button type="button" class="btn btn-ghost btn-xs sg-acc-copy-field" data-val="${esc(a.password)}">Copy Pass</button>` : ''}
             </div>
           </td>
-          <td class="mono prod-sub">${a.proxy ? esc(a.proxy) : '<span class="muted">Trực tiếp</span>'}</td>
+          <td class="mono prod-sub">
+            ${
+              a.proxy
+                ? `<span class="badge badge-green" title="${esc(a.proxy)}">🌐 ${esc(String(a.proxy).replace(/^[a-z]+:\/\/(?:[^@]+@)?/i, ''))}</span>`
+                : '<span class="badge badge-orange" title="Shopee mới cập nhật: phải dùng cùng Proxy lúc giải Captcha và lúc cào — khác IP sẽ bị 418!">⚠️ Chưa gắn Proxy</span>'
+            }
+          </td>
           <td>
             <div>${ckBadge}<span class="prod-sub">${esc(timeStr)}</span></div>
             ${noteLine ? `<div class="prod-sub" style="margin-top:3px;">${esc(noteLine)}</div>` : ''}
@@ -2431,6 +2437,7 @@
             <div class="btn-group" style="gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn ${a.browser_open ? 'btn-ghost' : 'btn-primary'} btn-xs sg-acc-open" data-id="${esc(a.id)}">${a.has_cookie ? '🔑 Mở bằng Cookie' : '🌐 Mở đăng nhập'}</button>
               <button type="button" class="btn ${a.browser_open ? 'btn-primary' : 'btn-ghost'} btn-xs sg-acc-capture" data-id="${esc(a.id)}" title="Hút toàn bộ Cookie shopee.sg (kèm HttpOnly) từ cửa sổ đang mở &amp; đẩy vào Bể Cookie">📥 Lấy Cookie</button>
+              <button type="button" class="btn btn-ghost btn-xs sg-acc-edit-proxy" data-id="${esc(a.id)}" title="Gắn / Đổi Proxy riêng để mở giải Captcha và cào trên ĐÚNG 1 IP (chống 418)">🌐 Proxy</button>
               <button type="button" class="btn btn-ghost btn-xs sg-acc-paste-ck" data-id="${esc(a.id)}" title="Dán Cookie Web hoặc nạp file .json mới vào nick này">🍪 Dán / JSON</button>
               ${a.cookies_json ? `<button type="button" class="btn btn-ghost btn-xs sg-acc-copy-json" data-id="${esc(a.id)}" title="Copy định dạng JSON Cookie-Editor">JSON</button>` : ''}
               ${a.has_cookie ? `<button type="button" class="btn btn-ghost btn-xs sg-acc-copy-ck" data-id="${esc(a.id)}">Copy</button>` : ''}
@@ -2484,6 +2491,54 @@
         } finally {
           btn.disabled = false;
         }
+      });
+    });
+
+    tbody.querySelectorAll('.sg-acc-edit-proxy').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const acc = cachedSgAccounts.find((x) => x.id === btn.dataset.id);
+        if (!acc) return;
+        showModal(
+          `🌐 Gắn Proxy trùng IP cho "${esc(acc.label)}"`,
+          `<div class="form-stack">
+            <p class="muted" style="margin:0;">Shopee yêu cầu <strong>trùng IP giữa lúc giải Captcha và lúc cào</strong> (khác IP sẽ bị gate <code>418</code>). Khi bấm Mở bằng Cookie, tool sẽ tự mở trình duyệt đi qua ĐÚNG Proxy này (tự điền user/pass, không hiện popup hỏi mật khẩu!).</p>
+            <label for="modalSgProxyInput" style="font-size:12.5px;font-weight:600;">Proxy riêng (hỗ trợ <code>ip:port:user:pass</code> hoặc <code>http://user:pass@ip:port</code>)</label>
+            <input type="text" id="modalSgProxyInput" class="mono" value="${esc(acc.proxy || '')}" placeholder="Ví dụ: 103.1.2.3:8080:user:pass hoặc http://user:pass@103.1.2.3:8080" />
+            <div class="btn-group">
+              <button type="button" id="btnModalSaveSgProxy" class="btn btn-ghost btn-sm">💾 Lưu Proxy &amp; Đồng bộ Bể</button>
+              <button type="button" id="btnModalSaveOpenSgProxy" class="btn btn-primary btn-sm">🔑 Lưu &amp; Mở giải Captcha đúng IP này</button>
+            </div>
+          </div>`
+        );
+        const saveProxyFromModal = async (andOpen) => {
+          const rawProxy = (document.getElementById('modalSgProxyInput')?.value || '').trim();
+          try {
+            await api(`/api/shopee-accounts/${encodeURIComponent(acc.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ proxy: rawProxy }),
+            });
+            document.getElementById('closeSnapModal')?.click();
+            if (andOpen) {
+              const op = await api(`/api/shopee-accounts/${encodeURIComponent(acc.id)}/open`, {
+                method: 'POST',
+                body: JSON.stringify({}),
+              });
+              setSgAccMsg(op.note || `✓ Đã lưu Proxy & mở "${acc.label}" đúng IP Proxy!`, 'info');
+            } else {
+              setSgAccMsg(
+                rawProxy
+                  ? `✓ Đã gắn Proxy cho "${acc.label}" & tự cập nhật cookie | proxy vào Bể Cookie!`
+                  : `✓ Đã gỡ Proxy của "${acc.label}".`,
+                'ok'
+              );
+            }
+            await Promise.all([loadShopeeAccounts(false), loadCommissionResources(false)]);
+          } catch (e) {
+            setSgAccMsg('✕ ' + e.message, 'err');
+          }
+        };
+        document.getElementById('btnModalSaveSgProxy')?.addEventListener('click', () => saveProxyFromModal(false));
+        document.getElementById('btnModalSaveOpenSgProxy')?.addEventListener('click', () => saveProxyFromModal(true));
       });
     });
 

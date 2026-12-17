@@ -1,12 +1,171 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { detectChromeExecutable } from './chrome-manager.js';
 import { getScraperResources, saveScraperResources } from './commission-engine.js';
 import { parseUniversalCookies } from './cookie-utils.js';
+import { normalizeProxyString } from './proxy-cookie-pool.js';
 
 const CDP_VERIFY_PORT = 19217;
+
+/**
+ * Prepare a Chrome/Edge `--proxy-server` flag that guarantees the verification browser uses the EXACT same
+ * Proxy IP (including `user:pass` authentication!) that Viet69 Partner API uses when crawling Shopee SG.
+ * Chrome/Edge cannot take `user:pass@` directly in `--proxy-server`, so for authenticated HTTP proxies we
+ * spin up a lightweight local `127.0.0.1` CONNECT/HTTP forwarding bridge that injects `Proxy-Authorization`.
+ */
+export async function prepareBrowserProxyFlag(rawProxy = '') {
+  const normalized = normalizeProxyString(rawProxy);
+  if (!normalized) {
+    return { proxyFlag: '', normalized: '', displayHost: '', hasAuthBridge: false, close: () => {} };
+  }
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch (_) {
+    return { proxyFlag: '', normalized: '', displayHost: '', hasAuthBridge: false, close: () => {} };
+  }
+  const scheme = parsed.protocol.replace(/:$/, '').toLowerCase();
+  const host = parsed.hostname;
+  const port = Number(parsed.port) || (scheme === 'https' ? 443 : scheme.startsWith('socks') ? 1080 : 80);
+  const displayHost = `${host}:${port}`;
+  const user = parsed.username ? decodeURIComponent(parsed.username) : '';
+  const pass = parsed.password ? decodeURIComponent(parsed.password) : '';
+
+  if (!user && !pass) {
+    return {
+      proxyFlag: `${scheme}://${host}:${port}`,
+      normalized,
+      displayHost,
+      hasAuthBridge: false,
+      close: () => {},
+    };
+  }
+
+  // SOCKS5 with auth is not natively supported by HTTP CONNECT bridge; pass host:port cleanly
+  if (scheme.startsWith('socks')) {
+    return {
+      proxyFlag: `${scheme}://${host}:${port}`,
+      normalized,
+      displayHost,
+      hasAuthBridge: false,
+      close: () => {},
+    };
+  }
+
+  const authHeader = 'Basic ' + Buffer.from(`${user}:${pass}`, 'utf8').toString('base64');
+  const activeSockets = new Set();
+
+  const server = http.createServer((clientReq, clientRes) => {
+    const outHeaders = { ...clientReq.headers, 'proxy-authorization': authHeader };
+    const upReq = http.request(
+      {
+        host,
+        port,
+        method: clientReq.method,
+        path: clientReq.url,
+        headers: outHeaders,
+      },
+      (upRes) => {
+        clientRes.writeHead(upRes.statusCode || 502, upRes.headers);
+        upRes.pipe(clientRes);
+      }
+    );
+    upReq.on('error', () => {
+      try {
+        clientRes.writeHead(502);
+        clientRes.end('Proxy bridge error');
+      } catch (_) {}
+    });
+    clientReq.pipe(upReq);
+  });
+
+  server.on('connect', (req, clientSocket, head) => {
+    activeSockets.add(clientSocket);
+    clientSocket.on('close', () => activeSockets.delete(clientSocket));
+    clientSocket.on('error', () => {});
+
+    const upSocket = net.connect(port, host, () => {
+      const connectReq =
+        `CONNECT ${req.url} HTTP/1.1\r\n` +
+        `Host: ${req.url}\r\n` +
+        `Proxy-Authorization: ${authHeader}\r\n` +
+        `Proxy-Connection: Keep-Alive\r\n\r\n`;
+      upSocket.write(connectReq);
+    });
+    activeSockets.add(upSocket);
+    upSocket.on('close', () => activeSockets.delete(upSocket));
+
+    let handshakeDone = false;
+    let headerBuf = Buffer.alloc(0);
+
+    upSocket.on('data', (chunk) => {
+      if (handshakeDone) return;
+      headerBuf = Buffer.concat([headerBuf, chunk]);
+      const sepIdx = headerBuf.indexOf('\r\n\r\n');
+      if (sepIdx === -1) {
+        if (headerBuf.length > 16384) {
+          try { clientSocket.destroy(); upSocket.destroy(); } catch (_) {}
+        }
+        return;
+      }
+      handshakeDone = true;
+      const statusLine = headerBuf.subarray(0, sepIdx).toString('utf8').split('\r\n')[0] || '';
+      const rest = headerBuf.subarray(sepIdx + 4);
+      if (/^HTTP\/1\.[01]\s+200\b/i.test(statusLine)) {
+        try {
+          clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          if (head && head.length) upSocket.write(head);
+          if (rest && rest.length) clientSocket.write(rest);
+          upSocket.pipe(clientSocket);
+          clientSocket.pipe(upSocket);
+        } catch (_) {
+          try { clientSocket.destroy(); upSocket.destroy(); } catch (__) {}
+        }
+      } else {
+        try {
+          clientSocket.write(`${statusLine || 'HTTP/1.1 502 Bad Gateway'}\r\n\r\n`);
+          clientSocket.end();
+        } catch (_) {}
+        try { upSocket.destroy(); } catch (_) {}
+      }
+    });
+
+    upSocket.on('error', () => {
+      try {
+        if (!handshakeDone) clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+        clientSocket.destroy();
+      } catch (_) {}
+    });
+    clientSocket.on('close', () => {
+      try { upSocket.destroy(); } catch (_) {}
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const addr = server.address();
+  const localPort = typeof addr === 'object' && addr ? addr.port : 0;
+
+  return {
+    proxyFlag: `http://127.0.0.1:${localPort}`,
+    normalized,
+    displayHost,
+    hasAuthBridge: true,
+    close: () => {
+      for (const s of activeSockets) {
+        try { s.destroy(); } catch (_) {}
+      }
+      activeSockets.clear();
+      try { server.close(); } catch (_) {}
+    },
+  };
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -258,6 +417,10 @@ class ShopeeVerifySessionManager {
       try { this.proc.kill(); } catch (_) {}
       this.proc = null;
     }
+    if (this.proxyBridge) {
+      try { this.proxyBridge.close(); } catch (_) {}
+      this.proxyBridge = null;
+    }
     this.state.open = false;
   }
 
@@ -270,10 +433,38 @@ class ShopeeVerifySessionManager {
     // Close any previous verification window cleanly
     this.closeWindow();
 
+    // Auto-pick existing proxy from Storefront pool / Account Manager if caller didn't pass one,
+    // because Shopee SG requires exact IP match between Captcha verification & Partner API crawl!
+    let effectiveProxy = normalizeProxyString(proxy);
+    if (!effectiveProxy && db) {
+      try {
+        const res = await getScraperResources(db, { includeSecrets: true });
+        const poolText = pool === 'affiliate' ? res.pools?.affiliatePoolText : res.pools?.storefrontPoolText;
+        for (const ln of String(poolText || '').split(/\r?\n/)) {
+          const pipeIdx = ln.lastIndexOf('|');
+          if (pipeIdx > 0) {
+            const pNorm = normalizeProxyString(ln.slice(pipeIdx + 1));
+            if (pNorm) { effectiveProxy = pNorm; break; }
+          }
+        }
+        if (!effectiveProxy) {
+          await ensureShopeeAccountsTable(db);
+          const accRow = await db.get(
+            `SELECT proxy FROM shopee_cookie_accounts WHERE COALESCE(proxy, '') <> '' ORDER BY created_at ASC LIMIT 1`
+          );
+          if (accRow?.proxy) effectiveProxy = normalizeProxyString(accRow.proxy);
+        }
+      } catch (_) {}
+    }
+
+    const proxyBridge = await prepareBrowserProxyFlag(effectiveProxy);
+    this.proxyBridge = proxyBridge;
+
     const profileDir = path.join(dataDir, 'shopee-verify-profile');
     fs.mkdirSync(profileDir, { recursive: true });
 
     const args = [
+      '--new-window',
       `--remote-debugging-port=${CDP_VERIFY_PORT}`,
       '--remote-allow-origins=*',
       `--user-data-dir=${profileDir}`,
@@ -281,12 +472,8 @@ class ShopeeVerifySessionManager {
       '--no-default-browser-check',
       '--window-size=1180,820',
     ];
-    const cleanProxy = String(proxy || '').trim();
-    if (cleanProxy) {
-      const hostPort = cleanProxy.split(':').slice(0, 2).join(':');
-      if (hostPort && !hostPort.includes(' ')) {
-        args.push(`--proxy-server=${hostPort}`);
-      }
+    if (proxyBridge.proxyFlag) {
+      args.push(`--proxy-server=${proxyBridge.proxyFlag}`);
     }
     args.push(targetUrl);
 
@@ -294,23 +481,31 @@ class ShopeeVerifySessionManager {
     this.proc = proc;
     const token = ++this.watcherToken;
 
+    const proxyNote = proxyBridge.displayHost
+      ? ` qua ĐÚNG Proxy ${proxyBridge.displayHost} (trùng IP cào, chống 418!)`
+      : ' (⚠️ chưa gắn Proxy — nên gắn cùng Proxy cho nick để tránh Shopee 418 khác IP)';
     this.state = {
       open: true,
       captured: false,
       pool: pool === 'affiliate' ? 'affiliate' : 'storefront',
-      proxy: cleanProxy,
+      proxy: proxyBridge.normalized || '',
       spcU: '',
       action: '',
       cookieCount: 0,
       totalPoolCount: 0,
-      note: 'Đã mở cửa sổ Shopee.sg — bạn hãy tự đăng nhập / giải xác minh rồi bấm "📥 Hút Cookie vừa xác minh" (hoặc chờ tự bắt khi về trang bình thường).',
+      note: `Đã mở cửa sổ Shopee.sg${proxyNote} — hãy tự đăng nhập / giải xác minh rồi bấm "📥 Hút Cookie vừa xác minh".`,
       startedAt: Date.now(),
       capturedAt: 0,
     };
 
-    proc.on('exit', () => {
-      if (this.proc === proc) {
+    proc.on('exit', async () => {
+      await sleep(1200);
+      if (this.proc === proc && !(await isCdpPortAlive(CDP_VERIFY_PORT, 800))) {
         this.proc = null;
+        if (this.proxyBridge) {
+          try { this.proxyBridge.close(); } catch (_) {}
+          this.proxyBridge = null;
+        }
         this.state.open = false;
         if (!this.state.captured) {
           this.state.note = 'Cửa sổ xác minh đã đóng.';
@@ -504,7 +699,7 @@ export async function createShopeeAccount(db, input = {}) {
   const label = String(input.label || input.username || `Nick SG #${Math.floor(Math.random() * 900 + 100)}`).trim();
   const username = String(input.username || '').trim();
   const password = String(input.password || '').trim();
-  const proxy = String(input.proxy || '').trim();
+  const proxy = normalizeProxyString(input.proxy || '');
   const pool = input.pool === 'affiliate' ? 'affiliate' : 'storefront';
   const rawCookie = String(input.cookie_header || input.cookies_json || '').trim();
   const norm = rawCookie ? normalizeShopeeCookieHeader(rawCookie) : { header: '', count: 0, cookiesJson: '' };
@@ -580,7 +775,7 @@ export async function updateShopeeAccount(db, id, patch = {}) {
   const label = patch.label !== undefined ? String(patch.label).trim() || cur.label : cur.label;
   const username = patch.username !== undefined ? String(patch.username).trim() : cur.username;
   const password = patch.password !== undefined ? String(patch.password).trim() : cur.password;
-  const proxy = patch.proxy !== undefined ? String(patch.proxy).trim() : cur.proxy;
+  const proxy = patch.proxy !== undefined ? normalizeProxyString(patch.proxy) : cur.proxy;
   const pool = patch.pool !== undefined ? (patch.pool === 'affiliate' ? 'affiliate' : 'storefront') : cur.pool;
 
   let cookieHeader = cur.cookie_header || '';
@@ -625,6 +820,7 @@ export async function deleteShopeeAccount(db, id, dataDir = '') {
   if (win) {
     win.watcherToken++;
     try { if (win.proc) win.proc.kill(); } catch (_) {}
+    try { if (win.proxyBridge) win.proxyBridge.close(); } catch (_) {}
     activeAccountWindows.delete(id);
   }
   await db.run(`DELETE FROM shopee_cookie_accounts WHERE id = ?`, [id]);
@@ -650,6 +846,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
   if (prev) {
     prev.watcherToken++;
     try { if (prev.proc) prev.proc.kill(); } catch (_) {}
+    try { if (prev.proxyBridge) prev.proxyBridge.close(); } catch (_) {}
     activeAccountWindows.delete(id);
   }
 
@@ -661,6 +858,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
     targetUrl ||
     (acc.pool === 'affiliate' ? 'https://affiliate.shopee.sg/' : 'https://shopee.sg/search?keyword=organizer');
   const hasCookieToInject = Boolean(acc.cookie_header && String(acc.cookie_header).trim());
+  const proxyBridge = await prepareBrowserProxyFlag(acc.proxy || '');
 
   const args = [
     '--new-window',
@@ -671,25 +869,26 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
     '--no-default-browser-check',
     '--window-size=1180,820',
   ];
-  if (acc.proxy) {
-    const hostPort = String(acc.proxy).trim().split(':').slice(0, 2).join(':');
-    if (hostPort && !hostPort.includes(' ')) {
-      args.push(`--proxy-server=${hostPort}`);
-    }
+  if (proxyBridge.proxyFlag) {
+    args.push(`--proxy-server=${proxyBridge.proxyFlag}`);
   }
   // Open about:blank first when injecting web cookies so cookies are active BEFORE first shopee.sg request!
   args.push(hasCookieToInject ? 'about:blank' : openUrl);
 
   const proc = spawn(bin, args, { detached: false, stdio: 'ignore' });
+  const proxySuffix = proxyBridge.displayHost
+    ? ` qua Proxy ${proxyBridge.displayHost}${proxyBridge.hasAuthBridge ? ' (tự xác thực, trùng IP 100%!)' : ''}`
+    : ' (⚠️ chưa gắn Proxy — nên gắn Proxy cùng IP cào để tránh Shopee 418!)';
   const winState = {
     proc,
     port,
+    proxyBridge,
     open: true,
     openedAt: Date.now(),
     captured: false,
     note: hasCookieToInject
-      ? `Đang nạp Cookie Web & mở "${acc.label}" trên Shopee.sg...`
-      : `Đã mở cửa sổ riêng cho "${acc.label}" — hãy đăng nhập / giải xác minh rồi bấm "📥 Lấy Cookie" (hoặc chờ tự bắt).`,
+      ? `Đang nạp Cookie Web & mở "${acc.label}"${proxySuffix}...`
+      : `Đã mở cửa sổ riêng cho "${acc.label}"${proxySuffix} — đăng nhập / giải xác minh xong bấm "📥 Lấy Cookie".`,
     watcherToken: Date.now(),
   };
   activeAccountWindows.set(id, winState);
@@ -702,6 +901,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
     const stillAlive = await isCdpPortAlive(port, 900);
     if (!stillAlive) {
       cur.open = false;
+      try { if (cur.proxyBridge) cur.proxyBridge.close(); } catch (_) {}
       activeAccountWindows.delete(id);
     }
   });
@@ -796,6 +996,7 @@ export async function openShopeeAccountBrowser({ db, dataDir, id, targetUrl = ''
         missCount++;
         if (missCount >= 4 && !(await isCdpPortAlive(port, 700))) {
           if (activeAccountWindows.get(id)?.watcherToken === myToken) {
+            try { if (winState.proxyBridge) winState.proxyBridge.close(); } catch (_) {}
             activeAccountWindows.delete(id);
           }
           return;
@@ -865,6 +1066,7 @@ export async function captureShopeeAccountCookie({ db, id, closeAfter = true }) 
     win.watcherToken++;
     await closeBrowserViaCdp(win.port);
     try { if (win.proc && win.proc.exitCode === null) win.proc.kill(); } catch (_) {}
+    try { if (win.proxyBridge) win.proxyBridge.close(); } catch (_) {}
     activeAccountWindows.delete(id);
   }
 
