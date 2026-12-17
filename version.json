@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.8.1",
-  "build": 18,
-  "releasedAt": "2026-12-17T02:48:24.898Z",
-  "notes": "Dong co Buoc 4 Lai Sieu Toc (1.000+ SP/phut): Direct Chrome CDP PDP Interceptor + Da Endpoint API Check Anh + Batch toi da 30 SP/lo + RAM Cache 0ms (da va khoi tao state)"
+  "version": "2.8.2",
+  "build": 19,
+  "releasedAt": "2026-12-17T03:05:50.190Z",
+  "notes": "Toi uu mac dinh Buoc 4 dung Da Endpoint API Anh (100% dau, khong bi CDP om hang doi khi gap 90309999) + tu tra SP ve API ngay trong che do Lai"
 }

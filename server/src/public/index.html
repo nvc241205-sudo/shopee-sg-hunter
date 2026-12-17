@@ -227,14 +227,14 @@
           <div class="ui-chip-section" style="gap:6px;">
             <span class="ui-chip-label">Động cơ ảnh (B4)</span>
             <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Động cơ lấy ảnh Bước 4">
-              <button type="button" class="ui-chip active" data-step4-mode="hybrid" title="Chạy song song cả Trình duyệt CDP gắn Cookie+Proxy lẫn Bể Endpoint API Check Ảnh để đạt tốc độ tối đa">⚡ Lai (CDP + API)</button>
-              <button type="button" class="ui-chip" data-step4-mode="cdp_direct" title="Chỉ dùng trình duyệt ngầm CDP đi qua từng cặp Cookie|Proxy riêng (không qua videoshopee.com)">🌐 Trực tiếp CDP</button>
-              <button type="button" class="ui-chip" data-step4-mode="image_api" title="Chỉ dùng danh sách Endpoint API Check Ảnh">☁️ Chỉ API Ảnh</button>
+              <button type="button" class="ui-chip active" data-step4-mode="image_api" title="Dùng Bể Đa Endpoint API Check Ảnh (nhanh &amp; ổn định nhất, không bị Shopee 90309999)">☁️ API Ảnh (Khuyên dùng)</button>
+              <button type="button" class="ui-chip" data-step4-mode="hybrid" title="Chạy song song Trình duyệt CDP gắn Cookie+Proxy + Bể API Ảnh (tự trả SP về API nếu CDP bị 90309999)">⚡ Lai (CDP + API)</button>
+              <button type="button" class="ui-chip" data-step4-mode="cdp_direct" title="Chỉ dùng trình duyệt ngầm CDP đi qua từng cặp Cookie|Proxy riêng">🌐 Chỉ CDP</button>
             </div>
             <select id="agStep4Mode" class="hidden" aria-hidden="true">
-              <option value="hybrid" selected>Lai (CDP + API)</option>
-              <option value="cdp_direct">Trực tiếp CDP</option>
-              <option value="image_api">Chỉ API Ảnh</option>
+              <option value="image_api" selected>API Ảnh (Khuyên dùng)</option>
+              <option value="hybrid">Lai (CDP + API)</option>
+              <option value="cdp_direct">Chỉ CDP</option>
             </select>
           </div>
 

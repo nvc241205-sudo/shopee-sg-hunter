@@ -30,7 +30,7 @@ const DEFAULT_PIPELINE_CFG = {
   pushToKho: false,
   speedPreset: 'turbo', // 'safe' | 'turbo' | 'max'
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
-  step4Mode: 'hybrid', // 'hybrid' (CDP + Image API) | 'cdp_direct' | 'image_api'
+  step4Mode: 'image_api', // 'image_api' (Multi-Endpoint API - fastest & cleanest) | 'hybrid' | 'cdp_direct'
   cdpBrowsers: 10, // up to 20 parallel persistent Chrome/Edge CDP slots (32GB RAM ready!)
   cdpTabsPerBrowser: 2, // 1..4 concurrent tabs per browser
   imageApiEndpoints: [IMAGE_API_URL],
@@ -348,7 +348,7 @@ function createEmptyAgentRun() {
     cdpOkCount: 0,
     apiOkCount: 0,
     cdpActiveBrowsers: 0,
-    step4Mode: 'hybrid',
+    step4Mode: 'image_api',
     imageEndpointsCount: 1,
     rescueTotalCount: 0,
     rescueDoneCount: 0,
@@ -1609,8 +1609,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const engineMode = ['auto', 'openapi', 'partner_api', 'affiliate_cookie'].includes(opts.engine_mode || opts.engineMode)
     ? opts.engine_mode || opts.engineMode
     : savedCfg.engineMode || 'auto';
-  const rawStep4Mode = opts.step4_mode || opts.step4Mode || savedCfg.step4Mode || 'hybrid';
-  const step4Mode = ['hybrid', 'cdp_direct', 'image_api'].includes(rawStep4Mode) ? rawStep4Mode : 'hybrid';
+  const rawStep4Mode = opts.step4_mode || opts.step4Mode || savedCfg.step4Mode || 'image_api';
+  const step4Mode = ['hybrid', 'cdp_direct', 'image_api'].includes(rawStep4Mode) ? rawStep4Mode : 'image_api';
   const cdpBrowsers = Math.min(20, Math.max(1, Number(opts.cdp_browsers ?? opts.cdpBrowsers ?? savedCfg.cdpBrowsers ?? 10) || 10));
   const cdpTabsPerBrowser = Math.min(4, Math.max(1, Number(opts.cdp_tabs ?? opts.cdpTabsPerBrowser ?? savedCfg.cdpTabsPerBrowser ?? 2) || 2));
   const imageApiEndpoints = parseImageApiEndpoints(
@@ -2297,12 +2297,17 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                   );
                 }
 
-                // If Shopee asked this CDP profile to verify (`blocked: true`) and Image API engine is ALSO running,
-                // hand the product right back to `assetQueue` so Image API completes it with zero loss!
-                if (asset && asset.blocked && useImageApiEngine && !agentRun.stopRequested) {
+                // In hybrid mode, if CDP failed/timed out/blocked on an item, ALWAYS hand it right back
+                // to `assetQueue` so Image API completes it in Wave 1 with zero speed penalty!
+                if ((!asset || !asset.ok) && useImageApiEngine && !agentRun.stopRequested) {
                   inFlightProducts.delete(prod);
                   assetQueue.push(prod);
                   notifyAssetWorkers();
+                  // If 3+ CDP browsers got blocked with 0 successes, stop CDP pool early to avoid queue drag
+                  const disabledCount = cdpPool ? cdpPool.slots.filter((s) => s.disabled).length : 0;
+                  if (disabledCount >= 3 && agentRun.cdpOkCount === 0 && cdpPool) {
+                    for (const s of cdpPool.slots) s.disabled = true;
+                  }
                   continue;
                 }
 

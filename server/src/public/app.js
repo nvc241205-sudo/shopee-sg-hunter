@@ -1550,7 +1550,7 @@
     document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.speedMode === spdVal);
     });
-    const s4Val = document.getElementById('agStep4Mode')?.value || 'hybrid';
+    const s4Val = document.getElementById('agStep4Mode')?.value || 'image_api';
     document.querySelectorAll('#agStep4ModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.step4Mode === s4Val);
     });
@@ -1732,7 +1732,7 @@
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
-      setIfEmptyOrBoot('agStep4Mode', cfg.step4Mode || 'hybrid');
+      setIfEmptyOrBoot('agStep4Mode', cfg.step4Mode || 'image_api');
       setIfEmptyOrBoot('agCdpBrowsersInput', Number(cfg.cdpBrowsers) || 10);
       setIfEmptyOrBoot('agCdpTabsInput', Number(cfg.cdpTabsPerBrowser) || 2);
       const epEl = document.getElementById('agImageEndpointsInput');
@@ -2008,7 +2008,7 @@
       img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 5)),
       img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 8)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',
-      step4_mode: document.getElementById('agStep4Mode')?.value || 'hybrid',
+      step4_mode: document.getElementById('agStep4Mode')?.value || 'image_api',
       cdp_browsers: Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10)),
       cdp_tabs: Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2)),
       image_api_endpoints: String(document.getElementById('agImageEndpointsInput')?.value || '').trim(),
