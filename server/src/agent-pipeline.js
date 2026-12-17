@@ -959,23 +959,37 @@ async function runStep1MuseKeywords(db, niche, keywordCount) {
 }
 
 /**
- * Rotate cookie array so worker `workerIdx` uses a dedicated primary cookie/proxy first (reduces collisions).
+ * Partition cookie|proxy list into DISJOINT per-worker slices so parallel Step 2 workers NEVER hammer
+ * the same Shopee Cookie/Proxy at the exact same millisecond (prevents rate-limit / 90309999 / 418!).
  */
-function rotateCookiesForWorker(cookies, workerIdx) {
+function partitionCookiesForWorker(cookies, workerIdx, totalWorkers = 1) {
   if (!Array.isArray(cookies) || cookies.length <= 1) return cookies || [];
-  const shift = workerIdx % cookies.length;
-  if (shift === 0) return cookies;
-  return [...cookies.slice(shift), ...cookies.slice(0, shift)];
+  const wCount = Math.max(1, Number(totalWorkers) || 1);
+  if (wCount === 1 || cookies.length < wCount) {
+    const shift = workerIdx % cookies.length;
+    return shift === 0 ? cookies : [...cookies.slice(shift), ...cookies.slice(0, shift)];
+  }
+  const own = [];
+  for (let i = 0; i < cookies.length; i++) {
+    if (i % wCount === workerIdx % wCount) own.push(cookies[i]);
+  }
+  return own.length ? own : cookies;
 }
 
 /**
  * Resolve best Shopee crawl engine & concurrency based on available resources + speed preset.
  */
 function resolveShopeeEngineAndConcurrency(resCfg, engineMode = 'auto', speedPreset = 'turbo') {
-  const rawCrawlCookies = String(resCfg.pools.storefrontPoolText || '')
+  const allCrawlCookies = String(resCfg.pools.storefrontPoolText || '')
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith('#'));
+  // Prefer ONLY proxy-bound cookies when available (Shopee SG enforces exact IP match; stray no-proxy cookies trigger 418!)
+  const proxyBoundCrawl = allCrawlCookies.filter((line) => {
+    const pipe = line.lastIndexOf('|');
+    return pipe > 0 && line.slice(pipe + 1).trim().length > 0;
+  });
+  const rawCrawlCookies = proxyBoundCrawl.length > 0 ? proxyBoundCrawl : allCrawlCookies;
   const rawAffCookies = String(resCfg.pools.affiliatePoolText || '')
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -1046,8 +1060,10 @@ async function fetchOneKeywordProducts({
   logAgent,
 }) {
   if (engineUsed === 'partner_api') {
-    const workerCookies = rotateCookiesForWorker(crawlCookies, workerIdx);
-    const workerAffCookies = rawAffCookies.length ? rotateCookiesForWorker(rawAffCookies, workerIdx) : [];
+    const workerCookies = partitionCookiesForWorker(crawlCookies, workerIdx, agentRun.kwConcurrency || 1);
+    const workerAffCookies = rawAffCookies.length
+      ? partitionCookiesForWorker(rawAffCookies, workerIdx, agentRun.kwConcurrency || 1)
+      : [];
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (agentRun.stopRequested) return [];
       try {
@@ -1797,11 +1813,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         : enginePlan.kwConcurrency;
       const imgConcurrency = customImgConcurrency || enginePlan.imgConcurrency;
       const imgBatchSize = customImgBatchSize || enginePlan.imgBatchSize;
-      // Extract clean cookie headers (strip `| proxy` suffix) to rotate on the image API for zero-timeout speed!
-      const imgCookiePool = [...crawlCookies, ...rawAffCookies]
-        .map((line) => String(line || '').split('|')[0].trim())
-        .filter(Boolean);
-      const uniqueImgCookies = [...new Set(imgCookiePool)];
+      // CRITICAL: NEVER send the user's Shopee SG crawling cookies to `apicheckvideoshopee.videoshopee.com`!
+      // videoshopee.com runs from a different server IP — sending proxy-bound cookies there causes instant
+      // Shopee IP-mismatch `90309999 / gate 418` poisoning! videoshopee.com works 100% cookie-free (`cookie: ''`).
+      const uniqueImgCookies = [''];
       agentRun.engineUsed = engineUsed;
       agentRun.kwConcurrency = kwConcurrency;
       agentRun.imgConcurrency = imgConcurrency;
@@ -1998,7 +2013,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         );
       }
       logAgent(
-        `⚡ Streaming B2+B3+B4: [${engineUsed}] · ${kwConcurrency} luồng từ khóa · B4 gom lô ${imgConcurrency}×${imgBatchSize} (${uniqueImgCookies.length} Cookie SG xoay vòng)${priceRangeNote} · Cache sẵn: ${assetCache.size.toLocaleString()} SP.`,
+        `⚡ Streaming B2+B3+B4: [${engineUsed}] · ${kwConcurrency} luồng từ khóa (${crawlCookies.length} Cookie|Proxy chia tách độc lập) · B4 gom lô ${imgConcurrency}×${imgBatchSize} (không gửi Cookie sang API ảnh → bảo vệ nick 100%)${priceRangeNote} · Cache sẵn: ${assetCache.size.toLocaleString()} SP.`,
         'info'
       );
 

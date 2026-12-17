@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.8.3",
-  "build": 20,
-  "releasedAt": "2026-12-17T03:27:29.913Z",
-  "notes": "Fix 3 loi thuc chien: khoa tran 4 luong song song dung chuan Viet69 Partner API + tu cho 5.5s thu lai khi vuot luong + nang nguong 418 len 4 lan khi nhieu nick"
+  "version": "2.8.4",
+  "build": 21,
+  "releasedAt": "2026-12-17T03:57:36.997Z",
+  "notes": "VA LOI CHET COOKIE 418 TRIET DE: Buoc 4 API Anh KHONG GUI Cookie Shopee sang server videoshopee.com (chong lech IP 90309999) + chia tach Cookie|Proxy doc lap cho tung luong Buoc 2 + tu loai cookie khong proxy"
 }
