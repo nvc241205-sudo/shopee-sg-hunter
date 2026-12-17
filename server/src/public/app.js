@@ -1627,21 +1627,38 @@
   function updateAgNicheHint() {
     const inp = document.getElementById('agNicheInput');
     const hint = document.getElementById('agNicheHint');
-    if (!inp || !hint) return;
-    const val = String(inp.value || '').trim();
-    const words = val ? val.split(/\s+/).filter(Boolean).length : 0;
-    const hasSep = /[,;|]/.test(val);
-    if (!hasSep && (val.length >= 65 || words >= 10)) {
-      hint.innerHTML = `⚠️ Chuỗi đang khá dài (${words} từ) mà <strong>chưa có dấu phẩy <code>,</code></strong> — hãy thêm dấu phẩy giữa các sản phẩm để AI tách từ khóa chuẩn hơn!`;
+    if (!inp) return;
+    const raw = String(inp.value || '');
+    const lines = raw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    // Auto-adjust textarea rows smoothly between 2 and 5 lines
+    if (inp.tagName === 'TEXTAREA') {
+      const lineCount = Math.max(2, Math.min(6, raw.split(/\r?\n/).length));
+      inp.rows = lineCount;
+    }
+    if (!hint) return;
+    if (lines.length >= 2) {
+      const parallel = Math.min(lines.length, 10);
+      hint.innerHTML = `⚡ Đã nhập <strong>${lines.length} dòng từ khóa</strong> → chạy trực tiếp <strong>mỗi từ khóa 1 luồng</strong> song song (tối đa ${parallel} luồng cùng lúc · nhấn <code>Ctrl+Enter</code> để chạy ngay).`;
+      hint.className = 'prod-sub text-green';
+      return;
+    }
+    const single = lines[0] || '';
+    const words = single ? single.split(/\s+/).filter(Boolean).length : 0;
+    if (single.length >= 65 || words >= 10) {
+      hint.innerHTML = `⚠️ Bạn đang dán chuỗi dài (${words} từ) trên <strong>1 dòng duy nhất</strong> — hãy nhấn <strong>Enter xuống dòng</strong> tách mỗi từ khóa ra 1 dòng để chạy mỗi từ khóa 1 luồng!`;
       hint.className = 'prod-sub text-orange';
     } else {
-      hint.innerHTML = '💡 Mẹo: Ngăn cách nhiều ngách bằng dấu phẩy <code>,</code> (VD: <code>đồ thú cưng, đèn học, máy tập gym</code>) — tránh dán cả đoạn dài dính liền không có dấu phẩy.';
+      hint.innerHTML =
+        '💡 Nhập 1 chủ đề để Muse AI tự mở rộng từ khóa, hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> chạy song song · <code>Ctrl+Enter</code> để chạy ngay).';
       hint.className = 'prod-sub muted';
     }
   }
   document.getElementById('agNicheInput')?.addEventListener('input', updateAgNicheHint);
   document.getElementById('agNicheInput')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.ctrlKey && e.key === 'Enter') {
       e.preventDefault();
       document.getElementById('btnAgentStart')?.click();
     }

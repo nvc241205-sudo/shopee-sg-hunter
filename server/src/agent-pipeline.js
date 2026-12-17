@@ -1447,6 +1447,53 @@ function formatEnrichedOutputItem(r) {
 /**
  * Launch Autonomous 5-Step AI Agent Pipeline (Turbo Streaming Engine v2 + Auto-Checkpoint & Resume — Per-Workspace Isolated).
  */
+export function parseDirectMultiLineKeywords(rawNiche = '') {
+  const rawLines = String(rawNiche || '')
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^\s*(?:\d+[.)\-:]|[-*•])\s*/, '')
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .trim()
+    )
+    .filter((s) => s.length >= 2);
+  if (rawLines.length < 2) return [];
+  const seen = new Set();
+  const out = [];
+  for (const l of rawLines) {
+    const low = l.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(l);
+  }
+  return out.length >= 2 ? out : [];
+}
+
+async function resolveDirectMultiLineKeywords(lines = []) {
+  const out = [];
+  const seen = new Set();
+  const resolved = await Promise.all(
+    lines.map(async (line) => {
+      if (/^[\x20-\x7E]+$/.test(line)) return line;
+      try {
+        const en = await translateNicheToEnglish(line);
+        return String(en || line).trim() || line;
+      } catch (_) {
+        return line;
+      }
+    })
+  );
+  for (const kw of resolved) {
+    const clean = String(kw || '').replace(/\s+/g, ' ').trim();
+    const low = clean.toLowerCase();
+    if (!clean || seen.has(low)) continue;
+    seen.add(low);
+    out.push(clean);
+  }
+  return { keywords: out, model: 'multiline-direct', fallbackUsed: false, multiLineDirect: true };
+}
+
 export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const db = dbOrCtx && dbOrCtx.db ? dbOrCtx.db : dbOrCtx;
   const wsPaths = getWorkspacePaths(dbOrCtx && dbOrCtx.workspaceId ? dbOrCtx.workspaceId : opts.workspaceId || 'default');
@@ -1466,6 +1513,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const resumeKeywords = Array.isArray(resumeCp?.keywords)
     ? resumeCp.keywords.map((k) => String(k || '').trim()).filter(Boolean)
     : [];
+  const directMultiLineRaw =
+    !resumeKeywords.length && !manualKeywords.length ? parseDirectMultiLineKeywords(niche) : [];
   if (!niche && !manualKeywords.length && !resumeKeywords.length) {
     throw new Error('Vui lòng nhập chủ đề / ngách sản phẩm (niche) cho AI Agent.');
   }
@@ -1632,31 +1681,46 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           ? Promise.resolve({ keywords: resumeKeywords, model: 'checkpoint' })
           : manualKeywords.length
           ? Promise.resolve({ keywords: manualKeywords, model: 'manual' })
+          : directMultiLineRaw.length >= 2
+          ? resolveDirectMultiLineKeywords(directMultiLineRaw)
           : runStep1MuseKeywords(db, niche, keywordCount),
         getScraperResources(db),
         useAssetCache ? loadAssetCacheMap(db) : Promise.resolve(new Map()),
       ]);
 
       const keywords = s1OrManual.keywords;
+      const isMultiLineDirect = Boolean(s1OrManual.multiLineDirect);
       agentRun.keywords = keywords;
       logAgent(
         resumeCp && resumeKeywords.length
           ? `♻️ Bước 1 khôi phục ${keywords.length} từ khóa từ phiên dở (không cần gọi lại Muse).`
           : manualKeywords.length
           ? `✓ Bước 1 dùng ${keywords.length} từ khóa chỉ định sẵn.`
+          : isMultiLineDirect
+          ? `⚡ Bước 1 nhận ${keywords.length} dòng từ khóa trực tiếp (mỗi từ khóa chạy 1 luồng riêng) → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
           : s1OrManual.fallbackUsed
           ? `⚡ Bước 1 xong (Bộ sinh từ khóa Shopee SG tích hợp — không cần Muse2API): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
           : `✓ Bước 1 xong (Muse API ${s1OrManual.model}): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`,
         'ok'
       );
-      setStepStatus(1, 'done', `${keywords.length} từ khóa${s1OrManual.fallbackUsed ? ' (Tích hợp sẵn)' : ''}`);
+      setStepStatus(
+        1,
+        'done',
+        isMultiLineDirect
+          ? `${keywords.length} dòng từ khóa (1 luồng/từ khóa)`
+          : `${keywords.length} từ khóa${s1OrManual.fallbackUsed ? ' (Tích hợp sẵn)' : ''}`
+      );
       if (agentRun.stopRequested) throw new Error('Đã dừng theo yêu cầu người dùng.');
 
       // ---------------------------------------------------------------------
       // CHUẨN BỊ ĐỘNG CƠ TĂNG TỐC CHO STREAMING BƯỚC 2 + BƯỚC 3 + BƯỚC 4
       // ---------------------------------------------------------------------
       const enginePlan = resolveShopeeEngineAndConcurrency(resCfg, engineMode, speedPreset);
-      const { engineUsed, crawlCookies, rawAffCookies, kwConcurrency } = enginePlan;
+      const { engineUsed, crawlCookies, rawAffCookies } = enginePlan;
+      // When user enters multiple lines (1 keyword per line), run 1 thread per keyword (up to 10 concurrent threads)
+      const kwConcurrency = isMultiLineDirect
+        ? Math.min(keywords.length, Math.max(enginePlan.kwConcurrency, Math.min(keywords.length, 10)))
+        : enginePlan.kwConcurrency;
       const imgConcurrency = customImgConcurrency || enginePlan.imgConcurrency;
       const imgBatchSize = customImgBatchSize || enginePlan.imgBatchSize;
       // Extract clean cookie headers (strip `| proxy` suffix) to rotate on the image API for zero-timeout speed!

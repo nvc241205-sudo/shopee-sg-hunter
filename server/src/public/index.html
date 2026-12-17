@@ -130,10 +130,10 @@
         <!-- PRIMARY HERO INPUT ROW -->
         <div class="ag-cmd-row" style="margin-bottom:6px;">
           <div class="field grow" style="min-width:280px;">
-            <label for="agNicheInput">Chủ đề / Ngách sản phẩm (Tiếng Việt hoặc Anh)</label>
-            <div class="search-input-wrap">
+            <label for="agNicheInput">Chủ đề / Danh sách từ khóa (Xuống dòng = mỗi từ khóa chạy 1 luồng)</label>
+            <div class="search-input-wrap search-textarea-wrap">
               <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="text" id="agNicheInput" class="ui-input-lg" placeholder="VD: đồ thú cưng, bàn phím cơ, pilates reformer..." value="smart kitchen gadgets" />
+              <textarea id="agNicheInput" rows="2" class="ui-input-lg ui-textarea-cmd" placeholder="Nhập 1 ngách để AI tự tìm từ khóa, HOẶC xuống dòng nhập nhiều từ khóa (mỗi dòng 1 từ khóa chạy 1 luồng)...">smart kitchen gadgets</textarea>
             </div>
           </div>
           <div class="btn-group" style="align-self:flex-end;">
@@ -148,7 +148,7 @@
           </div>
         </div>
         <div id="agNicheHint" class="prod-sub muted" style="margin-bottom:14px;">
-          💡 Mẹo: Ngăn cách nhiều ngách bằng dấu phẩy <code>,</code> (VD: <code>đồ thú cưng, đèn học, máy tập gym</code>) — tránh dán cả đoạn dài dính liền không có dấu phẩy.
+          💡 Nhập 1 chủ đề để Muse AI tự mở rộng từ khóa, hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> chạy song song · <code>Ctrl+Enter</code> để chạy ngay).
         </div>
 
         <!-- CLEAN PARAMETER ROW -->

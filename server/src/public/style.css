@@ -3152,9 +3152,28 @@ textarea:focus-visible {
   align-items: center;
 }
 
-.search-input-wrap input {
+.search-input-wrap input,
+.search-input-wrap textarea {
   width: 100%;
   padding-left: 34px;
+}
+
+.search-textarea-wrap {
+  align-items: flex-start;
+}
+
+.search-textarea-wrap .search-input-icon {
+  top: 13px;
+}
+
+.ui-textarea-cmd {
+  resize: vertical;
+  min-height: 46px !important;
+  max-height: 180px;
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
+  line-height: 1.45;
+  font-family: inherit;
 }
 
 .search-input-icon {
