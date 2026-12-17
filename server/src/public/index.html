@@ -214,92 +214,117 @@
           </div>
         </div>
 
-        <!-- SELECTABLE CHIPS BAR (Styleguide Chips: Keyword Source + Image Mode + Speed Mode + Cache) -->
-        <div class="ui-chips-toolbar">
-          <div class="ui-chip-section">
-            <span class="ui-chip-label">Nguồn từ khóa (B1)</span>
-            <div class="ui-chip-group" id="agKwSourceChips" role="radiogroup" aria-label="Nguồn từ khóa Bước 1">
-              <button type="button" class="ui-chip active" data-kw-source="shopee_turbo" title="Cào trực tiếp từ khóa thật người mua Shopee SG qua search_hint (0.5–2s, 0 Cookie, 0 Proxy)">⚡ Shopee SG Turbo</button>
-              <button type="button" class="ui-chip" data-kw-source="muse" title="Gọi Muse AI sinh từ khóa (tự dự phòng sang Shopee SG Turbo nếu Muse chậm)">🤖 Muse AI</button>
-              <button type="button" class="ui-chip" data-kw-source="hybrid" title="Chạy song song Shopee SG Turbo + Muse AI rồi trộn lọc trùng">✨ Lai</button>
-            </div>
-            <select id="agKwSource" class="hidden" aria-hidden="true">
-              <option value="shopee_turbo" selected>Shopee SG Turbo</option>
-              <option value="muse">Muse AI</option>
-              <option value="hybrid">Lai (Shopee + Muse)</option>
-            </select>
+        <!-- COMPACT OPTIMAL-DEFAULT TOOLBAR (Fastest & Recommended preset active out-of-the-box) -->
+        <div class="ui-chips-toolbar" style="align-items:center;justify-content:space-between;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình nhanh nhất & khuyên dùng đã bật sẵn mặc định: Shopee SG Turbo · Siêu tốc 8×10 lô · API Ảnh (không gửi Cookie) · Ảnh đầu · Cache ảnh + Dọn rác mô tả Video AI + Tự điều tốc & Cứu rớt">
+              ⚡ Nhanh nhất: Shopee Turbo · 8×10 · API Ảnh · Ảnh đầu · Cache &amp; Dọn BẬT
+            </span>
           </div>
 
-          <div class="ui-chip-section">
-            <span class="ui-chip-label">Chế độ cột <code>images</code></span>
-            <div class="ui-chip-group" id="agImageModeChips" role="radiogroup" aria-label="Chế độ cột ảnh">
-              <button type="button" class="ui-chip active" data-img-mode="first">first · Ảnh đầu</button>
-              <button type="button" class="ui-chip" data-img-mode="comma">comma · Dấu phẩy</button>
-              <button type="button" class="ui-chip" data-img-mode="newline">newline · Xuống dòng</button>
-            </div>
-            <select id="agImagesMode" class="hidden" aria-hidden="true">
-              <option value="first" selected>Ảnh đầu (chuẩn mẫu)</option>
-              <option value="comma">Nhiều ảnh (dấu phẩy)</option>
-              <option value="newline">Nhiều ảnh (xuống dòng)</option>
-            </select>
-          </div>
-
-          <div class="ui-chip-section">
-            <span class="ui-chip-label">Chế độ tốc độ</span>
-            <div class="ui-chip-group" id="agSpeedModeChips" role="radiogroup" aria-label="Chế độ tốc độ">
-              <button type="button" class="ui-chip active" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 5×8 lô</button>
-              <button type="button" class="ui-chip" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 8×10 lô</button>
-              <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 3×8 lô</button>
-            </div>
-            <select id="agSpeedPreset" class="hidden" aria-hidden="true">
-              <option value="turbo" selected>Turbo (5×8 lô + Cookie)</option>
-              <option value="max">Siêu tốc Max (8×10 lô)</option>
-              <option value="safe">An toàn (3×8 lô)</option>
-            </select>
-          </div>
-
-          <div class="ui-chip-section" style="gap:6px;">
-            <span class="ui-chip-label">Động cơ ảnh (B4)</span>
-            <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Động cơ lấy ảnh Bước 4">
-              <button type="button" class="ui-chip active" data-step4-mode="image_api" title="Dùng Bể Đa Endpoint API Check Ảnh (nhanh &amp; ổn định nhất, không bị Shopee 90309999)">☁️ API Ảnh (Khuyên dùng)</button>
-              <button type="button" class="ui-chip" data-step4-mode="hybrid" title="Chạy song song Trình duyệt CDP gắn Cookie+Proxy + Bể API Ảnh (tự trả SP về API nếu CDP bị 90309999)">⚡ Lai (CDP + API)</button>
-              <button type="button" class="ui-chip" data-step4-mode="cdp_direct" title="Chỉ dùng trình duyệt ngầm CDP đi qua từng cặp Cookie|Proxy riêng">🌐 Chỉ CDP</button>
-            </div>
-            <select id="agStep4Mode" class="hidden" aria-hidden="true">
-              <option value="image_api" selected>API Ảnh (Khuyên dùng)</option>
-              <option value="hybrid">Lai (CDP + API)</option>
-              <option value="cdp_direct">Chỉ CDP</option>
-            </select>
-          </div>
-
-          <div class="ui-chip-section" style="gap:6px;">
-            <span class="ui-chip-label">Luồng check ảnh</span>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="agImgThreads" min="1" max="64" value="5" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API ảnh song song trên mỗi endpoint (tự điều tốc theo tỷ lệ đậu)" />
-              <span class="muted" style="font-size:11.5px;">luồng ×</span>
-              <input type="number" id="agImgBatchSize" min="1" max="30" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (8–30 SP/lô; lô 20–30 tối ưu khi nhiều server)" />
-              <span class="muted" style="font-size:11.5px;">SP/lô</span>
-              <span class="badge badge-green" style="font-size:10.5px;padding:2px 7px;" title="Tự giới hạn luồng an toàn, giảm nhịp khi API quá tải và tự chạy Đợt 2 cứu link rớt/timeout">🛡️ Tự điều tốc + Cứu rớt</span>
-            </div>
-          </div>
-
-          <div style="display:flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap;">
-            <label class="checkbox-line" title="Lấy ảnh &amp; mô tả cũ đã lưu trong máy trong 0.001s không cần gọi lại API">
-              <input type="checkbox" id="agUseCacheChk" checked />
-              <span><span class="emj emj-zap" aria-hidden="true">⚡</span> Cache ảnh</span>
-            </label>
-            <label class="checkbox-line" title="Tự động xoá hashtag spam, link ngoài, điều khoản vận chuyển để cột description sạch chuẩn cho Tool Edit Video AI">
-              <input type="checkbox" id="agCleanDescChk" checked />
-              <span><span class="emj emj-sparkle" aria-hidden="true">✨</span> Dọn rác mô tả Video AI</span>
-            </label>
+          <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;">
+            <button type="button" id="btnToggleAdvOptsDrawer" class="ui-chip" title="Mở bảng tùy chỉnh chi tiết (Nguồn từ khóa, cột images, luồng ảnh, động cơ B4...)">
+              ⚙️ Tùy chỉnh
+            </button>
             <button type="button" id="btnToggleBlacklistDrawer" class="ui-chip">
               <span class="emj emj-shield" aria-hidden="true">🛡️</span> Từ cấm / Brand
               <span id="agBlacklistChipCount" class="badge badge-gray hidden" style="margin-left:4px;height:18px;">0</span>
             </button>
-            <button type="button" id="btnToggleBatchDrawer" class="ui-chip">
-              <span class="emj emj-ring" id="agSchedClockEmj" aria-hidden="true">⏰</span> Hàng đợi nhiều ngách &amp; Hẹn giờ
+            <button type="button" id="btnToggleBatchDrawer" class="ui-chip" title="Hàng đợi chạy nhiều ngách liên tiếp & Hẹn giờ tự động mỗi ngày">
+              <span class="emj emj-ring" id="agSchedClockEmj" aria-hidden="true">⏰</span> Hàng đợi &amp; Hẹn giờ
               <span id="agSchedChipDot" class="badge badge-green hidden" style="margin-left:4px;height:18px;">ON</span>
             </button>
+          </div>
+        </div>
+
+        <!-- COLLAPSIBLE ADVANCED OPTIONS DRAWER (Hidden by default — optimal fastest preset already active!) -->
+        <div id="agAdvancedOptsDrawer" class="ag-batch-drawer hidden">
+          <div class="field-label-row" style="margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:13px;">⚙️ Tùy Chỉnh Chi Tiết (Mặc định đã bật sẵn bộ cấu hình nhanh &amp; ổn định nhất)</strong>
+              <p class="muted" style="margin-top:2px;">Chỉ cần chỉnh khi bạn muốn đổi nguồn từ khóa sang Muse AI, đổi định dạng cột <code>images</code>, hoặc thay số luồng check ảnh.</p>
+            </div>
+            <button type="button" id="btnResetOptimalPreset" class="btn btn-ghost btn-xs">⚡ Đặt lại mặc định nhanh nhất</button>
+          </div>
+
+          <div class="ui-chips-toolbar" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="ui-chip-section">
+              <span class="ui-chip-label">Nguồn từ khóa (B1)</span>
+              <div class="ui-chip-group" id="agKwSourceChips" role="radiogroup" aria-label="Nguồn từ khóa Bước 1">
+                <button type="button" class="ui-chip active" data-kw-source="shopee_turbo" title="Cào trực tiếp từ khóa thật người mua Shopee SG qua search_hint (0.4–1s, 0 Cookie, 0 Proxy — Khuyên dùng)">⚡ Shopee SG Turbo</button>
+                <button type="button" class="ui-chip" data-kw-source="muse" title="Gọi Muse AI sinh từ khóa (tự dự phòng sang Shopee SG Turbo nếu Muse chậm)">🤖 Muse AI</button>
+                <button type="button" class="ui-chip" data-kw-source="hybrid" title="Chạy song song Shopee SG Turbo + Muse AI rồi trộn lọc trùng">✨ Lai</button>
+              </div>
+              <select id="agKwSource" class="hidden" aria-hidden="true">
+                <option value="shopee_turbo" selected>Shopee SG Turbo</option>
+                <option value="muse">Muse AI</option>
+                <option value="hybrid">Lai (Shopee + Muse)</option>
+              </select>
+            </div>
+
+            <div class="ui-chip-section">
+              <span class="ui-chip-label">Chế độ cột <code>images</code></span>
+              <div class="ui-chip-group" id="agImageModeChips" role="radiogroup" aria-label="Chế độ cột ảnh">
+                <button type="button" class="ui-chip active" data-img-mode="first">first · Ảnh đầu</button>
+                <button type="button" class="ui-chip" data-img-mode="comma">comma · Dấu phẩy</button>
+                <button type="button" class="ui-chip" data-img-mode="newline">newline · Xuống dòng</button>
+              </div>
+              <select id="agImagesMode" class="hidden" aria-hidden="true">
+                <option value="first" selected>Ảnh đầu (chuẩn mẫu)</option>
+                <option value="comma">Nhiều ảnh (dấu phẩy)</option>
+                <option value="newline">Nhiều ảnh (xuống dòng)</option>
+              </select>
+            </div>
+
+            <div class="ui-chip-section">
+              <span class="ui-chip-label">Chế độ tốc độ</span>
+              <div class="ui-chip-group" id="agSpeedModeChips" role="radiogroup" aria-label="Chế độ tốc độ">
+                <button type="button" class="ui-chip active" data-speed-mode="max"><span class="emj emj-flame" aria-hidden="true">🔥</span> Siêu tốc · 8×10 lô</button>
+                <button type="button" class="ui-chip" data-speed-mode="turbo"><span class="emj emj-zap" aria-hidden="true">⚡</span> Turbo · 5×8 lô</button>
+                <button type="button" class="ui-chip" data-speed-mode="safe"><span class="emj emj-shield" aria-hidden="true">🛡️</span> An toàn · 3×8 lô</button>
+              </div>
+              <select id="agSpeedPreset" class="hidden" aria-hidden="true">
+                <option value="max" selected>Siêu tốc Max (8×10 lô)</option>
+                <option value="turbo">Turbo (5×8 lô + Cookie)</option>
+                <option value="safe">An toàn (3×8 lô)</option>
+              </select>
+            </div>
+
+            <div class="ui-chip-section" style="gap:6px;">
+              <span class="ui-chip-label">Động cơ ảnh (B4)</span>
+              <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Động cơ lấy ảnh Bước 4">
+                <button type="button" class="ui-chip active" data-step4-mode="image_api" title="Dùng Bể Đa Endpoint API Check Ảnh (nhanh &amp; ổn định nhất, không bị Shopee 90309999)">☁️ API Ảnh (Khuyên dùng)</button>
+                <button type="button" class="ui-chip" data-step4-mode="hybrid" title="Chạy song song Trình duyệt CDP gắn Cookie+Proxy + Bể API Ảnh">⚡ Lai (CDP + API)</button>
+                <button type="button" class="ui-chip" data-step4-mode="cdp_direct" title="Chỉ dùng trình duyệt ngầm CDP đi qua từng cặp Cookie|Proxy riêng">🌐 Chỉ CDP</button>
+              </div>
+              <select id="agStep4Mode" class="hidden" aria-hidden="true">
+                <option value="image_api" selected>API Ảnh (Khuyên dùng)</option>
+                <option value="hybrid">Lai (CDP + API)</option>
+                <option value="cdp_direct">Chỉ CDP</option>
+              </select>
+            </div>
+
+            <div class="ui-chip-section" style="gap:6px;">
+              <span class="ui-chip-label">Luồng check ảnh</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <input type="number" id="agImgThreads" min="1" max="64" value="8" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API ảnh song song trên mỗi endpoint (tự điều tốc theo tỷ lệ đậu)" />
+                <span class="muted" style="font-size:11.5px;">luồng ×</span>
+                <input type="number" id="agImgBatchSize" min="1" max="30" value="10" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (8–30 SP/lô)" />
+                <span class="muted" style="font-size:11.5px;">SP/lô</span>
+                <span class="badge badge-green" style="font-size:10.5px;padding:2px 7px;">🛡️ Tự điều tốc + Cứu rớt</span>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <label class="checkbox-line" title="Lấy ảnh &amp; mô tả cũ đã lưu trong máy trong 0.001s không cần gọi lại API">
+                <input type="checkbox" id="agUseCacheChk" checked />
+                <span><span class="emj emj-zap" aria-hidden="true">⚡</span> Cache ảnh</span>
+              </label>
+              <label class="checkbox-line" title="Tự động xoá hashtag spam, link ngoài, điều khoản vận chuyển để cột description sạch chuẩn cho Tool Edit Video AI">
+                <input type="checkbox" id="agCleanDescChk" checked />
+                <span><span class="emj emj-sparkle" aria-hidden="true">✨</span> Dọn rác mô tả Video AI</span>
+              </label>
+            </div>
           </div>
         </div>
 

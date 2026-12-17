@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.10.0",
-  "build": 25,
-  "releasedAt": "2026-12-17T06:38:35.919Z",
-  "notes": "Nang cap toan dien 4 muc: (1) Chong trung cum tu khoa Diversity Cap + loc tu cut/lech ngach trong keyword-turbo.js, (2) Va so lieu Resume link->HH & chu thich thoi gian song song B2/B4, (3) Nut 1-click Check dan Cookie|Proxy (AC_CERT_D + do tre Proxy + IP + loc dong chet), (4) Tach nho agent-pipeline.js thanh agent-cache.js va agent-assets.js gon sach"
+  "version": "2.10.1",
+  "build": 26,
+  "releasedAt": "2026-12-17T06:55:50.020Z",
+  "notes": "Toi uu giao dien & mac dinh nhanh nhat: gom 3 hang tuy chon thanh 1 thanh gon sach voi preset nhanh nhat bat san (Shopee SG Turbo + Sieu toc 8x10 + API Anh + Anh dau + Cache & Don mo ta BAT), an tuy chinh chi tiet trong ngan keo Tuy chinh nang cao co nut Dat lai mac dinh nhanh nhat"
 }

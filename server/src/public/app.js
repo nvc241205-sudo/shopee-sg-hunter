@@ -1657,6 +1657,31 @@
     if (txtEl && text) txtEl.textContent = text;
   }
 
+  function syncOptimalPresetSummary() {
+    const pill = document.getElementById('agOptimalPresetPill');
+    if (!pill) return;
+    const kwSrc = document.getElementById('agKwSource')?.value || 'shopee_turbo';
+    const imgMode = document.getElementById('agImagesMode')?.value || 'first';
+    const thr = Number(document.getElementById('agImgThreads')?.value) || 8;
+    const bat = Number(document.getElementById('agImgBatchSize')?.value) || 10;
+    const s4 = document.getElementById('agStep4Mode')?.value || 'image_api';
+    const useCache = document.getElementById('agUseCacheChk')?.checked !== false;
+    const cleanDesc = document.getElementById('agCleanDescChk')?.checked !== false;
+
+    const kwLabel = kwSrc === 'muse' ? 'Muse AI' : kwSrc === 'hybrid' ? 'Lai Shopee+Muse' : 'Shopee Turbo';
+    const imgLabel = imgMode === 'comma' ? 'Dấu phẩy' : imgMode === 'newline' ? 'Xuống dòng' : 'Ảnh đầu';
+    const s4Label = s4 === 'hybrid' ? 'Lai CDP+API' : s4 === 'cdp_direct' ? 'Chỉ CDP' : 'API Ảnh';
+    const extras = [];
+    if (useCache) extras.push('Cache');
+    if (cleanDesc) extras.push('Dọn');
+    const extrasTxt = extras.length ? `${extras.join(' & ')} BẬT` : 'Cache/Dọn TẮT';
+
+    const isOptimal =
+      kwSrc === 'shopee_turbo' && imgMode === 'first' && s4 === 'image_api' && thr === 8 && bat === 10 && useCache && cleanDesc;
+    pill.className = isOptimal ? 'badge badge-green' : 'badge badge-blue';
+    pill.textContent = `${isOptimal ? '⚡ Nhanh nhất' : '⚙️ Tùy chỉnh'}: ${kwLabel} · ${thr}×${bat} · ${s4Label} · ${imgLabel} · ${extrasTxt}`;
+  }
+
   function syncStyleguideChips() {
     const kwSrcVal = document.getElementById('agKwSource')?.value || 'shopee_turbo';
     document.querySelectorAll('#agKwSourceChips .ui-chip').forEach((btn) => {
@@ -1666,7 +1691,7 @@
     document.querySelectorAll('#agImageModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.imgMode === imgVal);
     });
-    const spdVal = document.getElementById('agSpeedPreset')?.value || 'turbo';
+    const spdVal = document.getElementById('agSpeedPreset')?.value || 'max';
     document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.speedMode === spdVal);
     });
@@ -1674,7 +1699,46 @@
     document.querySelectorAll('#agStep4ModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.step4Mode === s4Val);
     });
+    syncOptimalPresetSummary();
   }
+
+  document.getElementById('btnToggleAdvOptsDrawer')?.addEventListener('click', () => {
+    const drawer = document.getElementById('agAdvancedOptsDrawer');
+    const btn = document.getElementById('btnToggleAdvOptsDrawer');
+    if (!drawer) return;
+    const willOpen = drawer.classList.contains('hidden');
+    drawer.classList.toggle('hidden', !willOpen);
+    btn?.classList.toggle('active', willOpen);
+    if (willOpen) {
+      document.getElementById('agBlacklistDrawer')?.classList.add('hidden');
+      document.getElementById('agBatchScheduleDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleBlacklistDrawer')?.classList.remove('active');
+      document.getElementById('btnToggleBatchDrawer')?.classList.remove('active');
+    }
+  });
+
+  document.getElementById('btnResetOptimalPreset')?.addEventListener('click', () => {
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.value = String(val);
+        el.dataset.userTouched = '1';
+      }
+    };
+    setVal('agKwSource', 'shopee_turbo');
+    setVal('agImagesMode', 'first');
+    setVal('agSpeedPreset', 'max');
+    setVal('agStep4Mode', 'image_api');
+    setVal('agImgThreads', 8);
+    setVal('agImgBatchSize', 10);
+    setVal('agLimitPerKw', 300);
+    setVal('agB2SortBy', 'relevancy');
+    const uc = document.getElementById('agUseCacheChk');
+    if (uc) { uc.checked = true; uc.dataset.userTouched = '1'; }
+    const cd = document.getElementById('agCleanDescChk');
+    if (cd) { cd.checked = true; cd.dataset.userTouched = '1'; }
+    syncStyleguideChips();
+  });
 
   function renderAgLogsBox() {
     const logsBox = document.getElementById('agLogsBox');
@@ -1773,7 +1837,7 @@
 
   document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mode = btn.dataset.speedMode || 'turbo';
+      const mode = btn.dataset.speedMode || 'max';
       const sel = document.getElementById('agSpeedPreset');
       if (sel) {
         sel.value = mode;
@@ -1792,7 +1856,7 @@
     btn.addEventListener('click', () => {
       const sel = document.getElementById('agStep4Mode');
       if (sel) {
-        sel.value = btn.dataset.step4Mode || 'hybrid';
+        sel.value = btn.dataset.step4Mode || 'image_api';
         sel.dataset.userTouched = '1';
       }
       syncStyleguideChips();
@@ -1804,7 +1868,7 @@
     const cdpBrowsers = Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10));
     const cdpTabs = Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2));
     const rawEndpoints = String(document.getElementById('agImageEndpointsInput')?.value || '').trim();
-    const step4Mode = document.getElementById('agStep4Mode')?.value || 'hybrid';
+    const step4Mode = document.getElementById('agStep4Mode')?.value || 'image_api';
     try {
       const res = await api('/api/agent/config', {
         method: 'POST',
@@ -1910,8 +1974,8 @@
       setIfEmptyOrBoot('agMaxVideos', cfg.maxVideos ?? 10);
       setIfEmptyOrBoot('agOutputDir', cfg.outputDir || 'd:\\shopee-video-pipeline\\data');
       setIfEmptyOrBoot('agImagesMode', cfg.imagesMode || 'first');
-      setIfEmptyOrBoot('agSpeedPreset', cfg.speedPreset || 'turbo');
-      const defSpd = SPEED_CHIP_DEFAULTS[cfg.speedPreset || 'turbo'] || SPEED_CHIP_DEFAULTS.turbo;
+      setIfEmptyOrBoot('agSpeedPreset', cfg.speedPreset || 'max');
+      const defSpd = SPEED_CHIP_DEFAULTS[cfg.speedPreset || 'max'] || SPEED_CHIP_DEFAULTS.max;
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
@@ -2245,6 +2309,7 @@
   ['agNicheInput', 'agKwCount', 'agKwSource', 'agLimitPerKw', 'agB2SortBy', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', (e) => {
       e.currentTarget.dataset.userTouched = '1';
+      syncOptimalPresetSummary();
     });
   });
 
@@ -2280,9 +2345,9 @@
       max_videos: rawMaxV === '' || Number(rawMaxV) <= 0 ? 0 : Number(rawMaxV),
       output_dir: document.getElementById('agOutputDir')?.value.trim(),
       images_mode: document.getElementById('agImagesMode')?.value || 'first',
-      speed_preset: document.getElementById('agSpeedPreset')?.value || 'turbo',
-      img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 5)),
-      img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 8)),
+      speed_preset: document.getElementById('agSpeedPreset')?.value || 'max',
+      img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 8)),
+      img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 10)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',
       step4_mode: document.getElementById('agStep4Mode')?.value || 'image_api',
       cdp_browsers: Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10)),
@@ -2426,6 +2491,12 @@
     if (!drawer) return;
     const isHidden = drawer.classList.toggle('hidden');
     e.currentTarget.classList.toggle('active', !isHidden);
+    if (!isHidden) {
+      document.getElementById('agAdvancedOptsDrawer')?.classList.add('hidden');
+      document.getElementById('agBatchScheduleDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleAdvOptsDrawer')?.classList.remove('active');
+      document.getElementById('btnToggleBatchDrawer')?.classList.remove('active');
+    }
   });
 
   document.getElementById('agBlacklistInput')?.addEventListener('input', (e) => {
@@ -2496,6 +2567,12 @@
     if (!drawer) return;
     const isHidden = drawer.classList.toggle('hidden');
     e.currentTarget.classList.toggle('active', !isHidden);
+    if (!isHidden) {
+      document.getElementById('agAdvancedOptsDrawer')?.classList.add('hidden');
+      document.getElementById('agBlacklistDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleAdvOptsDrawer')?.classList.remove('active');
+      document.getElementById('btnToggleBlacklistDrawer')?.classList.remove('active');
+    }
   });
 
   document.getElementById('agQueueNichesInput')?.addEventListener('input', updateQueueNicheCount);

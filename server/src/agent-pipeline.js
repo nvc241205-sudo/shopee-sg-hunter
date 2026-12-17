@@ -80,9 +80,11 @@ const DEFAULT_PIPELINE_CFG = {
   outputDir: DEFAULT_OUTPUT_DIR,
   sheetName: 'San pham',
   pushToKho: false,
-  speedPreset: 'turbo', // 'safe' | 'turbo' | 'max'
+  speedPreset: 'max', // 'max' (default fastest & proven 100% pass: 8×10) | 'turbo' | 'safe'
+  imgConcurrency: 8,
+  imgBatchSize: 10,
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
-  step4Mode: 'image_api', // 'image_api' (Multi-Endpoint API - fastest & cleanest) | 'hybrid' | 'cdp_direct'
+  step4Mode: 'image_api', // 'image_api' (fastest & safest, cookie='') | 'hybrid' | 'cdp_direct'
   cdpBrowsers: 10, // up to 20 parallel persistent Chrome/Edge CDP slots (32GB RAM ready!)
   cdpTabsPerBrowser: 2, // 1..4 concurrent tabs per browser
   imageApiEndpoints: [IMAGE_API_URL],
