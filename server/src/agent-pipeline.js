@@ -201,9 +201,9 @@ function attachVideoScore(item) {
 }
 
 const SPEED_PRESET_THREADS = {
-  safe: { imgConcurrency: 3, imgBatchSize: 8, maxKwPartner: 4, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (3×8 lô + Cookie)' },
-  turbo: { imgConcurrency: 5, imgBatchSize: 8, maxKwPartner: 10, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (5×8 lô + Cookie)' },
-  max: { imgConcurrency: 8, imgBatchSize: 10, maxKwPartner: 16, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (8×10 lô + Cookie)' },
+  safe: { imgConcurrency: 3, imgBatchSize: 8, maxKwPartner: 2, maxKwOpenApi: 3, maxKwAff: 3, label: 'An toàn (3×8 lô + Cookie)' },
+  turbo: { imgConcurrency: 5, imgBatchSize: 8, maxKwPartner: 4, maxKwOpenApi: 6, maxKwAff: 6, label: 'Turbo (5×8 lô + Cookie)' },
+  max: { imgConcurrency: 8, imgBatchSize: 10, maxKwPartner: 4, maxKwOpenApi: 8, maxKwAff: 8, label: 'Siêu tốc Max (8×10 lô + Cookie)' },
 };
 
 const GIFT_FAKE_REGEX = /not for sale|\[gwp\]|\bgwp\b|free gift|gift with purchase|do not buy|complimentary/i;
@@ -1048,39 +1048,49 @@ async function fetchOneKeywordProducts({
   if (engineUsed === 'partner_api') {
     const workerCookies = rotateCookiesForWorker(crawlCookies, workerIdx);
     const workerAffCookies = rawAffCookies.length ? rotateCookiesForWorker(rawAffCookies, workerIdx) : [];
-    try {
-      const sRes = await partnerSearchProducts({
-        apiKey: resCfg._rawPartnerKey,
-        baseUrl: resCfg.partnerApi.baseUrl,
-        country: 'sg',
-        keywords: [kw],
-        cookies: workerCookies,
-        commissionCookies: workerAffCookies,
-        maxProducts: partnerMaxProducts,
-        sortBy: 'relevancy',
-        checkCommission: true,
-        onlyWithCommission: true,
-      });
-      return (sRes.items || []).filter((it) => Number(it.commission_rate) > 0 && it.commission_status !== 'zero');
-    } catch (kwErr) {
-      if (kwErr.isGatewayTimeout || /524|504|abort|timeout/i.test(kwErr.message)) {
-        logAgent(`  ⚠️ "${kw}" vượt 100s Cloudflare → tự hạ về 150 SP và cào lại...`, 'warn');
-        const retryRes = await partnerSearchProducts({
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (agentRun.stopRequested) return [];
+      try {
+        const sRes = await partnerSearchProducts({
           apiKey: resCfg._rawPartnerKey,
           baseUrl: resCfg.partnerApi.baseUrl,
           country: 'sg',
           keywords: [kw],
           cookies: workerCookies,
           commissionCookies: workerAffCookies,
-          maxProducts: 150,
+          maxProducts: partnerMaxProducts,
           sortBy: 'relevancy',
           checkCommission: true,
           onlyWithCommission: true,
         });
-        return (retryRes.items || []).filter((it) => Number(it.commission_rate) > 0 && it.commission_status !== 'zero');
+        return (sRes.items || []).filter((it) => Number(it.commission_rate) > 0 && it.commission_status !== 'zero');
+      } catch (kwErr) {
+        const msg = String(kwErr?.message || '');
+        if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
+          logAgent(`  ⏳ "${kw}" chạm trần luồng API Key → chờ 5.5s tự chạy lại (lần ${attempt}/2)...`, 'warn');
+          await sleepInterruptible(5500, () => agentRun.stopRequested);
+          continue;
+        }
+        if (kwErr.isGatewayTimeout || /524|504|abort|timeout/i.test(msg)) {
+          logAgent(`  ⚠️ "${kw}" vượt 100s Cloudflare → tự hạ về 150 SP và cào lại...`, 'warn');
+          const retryRes = await partnerSearchProducts({
+            apiKey: resCfg._rawPartnerKey,
+            baseUrl: resCfg.partnerApi.baseUrl,
+            country: 'sg',
+            keywords: [kw],
+            cookies: workerCookies,
+            commissionCookies: workerAffCookies,
+            maxProducts: 150,
+            sortBy: 'relevancy',
+            checkCommission: true,
+            onlyWithCommission: true,
+          });
+          return (retryRes.items || []).filter((it) => Number(it.commission_rate) > 0 && it.commission_status !== 'zero');
+        }
+        throw kwErr;
       }
-      throw kwErr;
     }
+    return [];
   }
 
   if (engineUsed === 'openapi') {
@@ -1779,9 +1789,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       // ---------------------------------------------------------------------
       const enginePlan = resolveShopeeEngineAndConcurrency(resCfg, engineMode, speedPreset);
       const { engineUsed, crawlCookies, rawAffCookies } = enginePlan;
-      // When user enters multiple lines (1 keyword per line), run 1 thread per keyword (up to 10 concurrent threads)
+      // Respect Viet69 Partner API hard limit (<=4 concurrent requests per API key); Open API scales up to 10!
       const kwConcurrency = isMultiLineDirect
-        ? Math.min(keywords.length, Math.max(enginePlan.kwConcurrency, Math.min(keywords.length, 10)))
+        ? engineUsed === 'partner_api'
+          ? Math.min(4, keywords.length)
+          : Math.min(keywords.length, Math.max(enginePlan.kwConcurrency, Math.min(keywords.length, 10)))
         : enginePlan.kwConcurrency;
       const imgConcurrency = customImgConcurrency || enginePlan.imgConcurrency;
       const imgBatchSize = customImgBatchSize || enginePlan.imgBatchSize;
@@ -2389,11 +2401,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             hit418Gate = /gate\s*418|http\s*418|418\s+ở\s+sg|captcha/i.test(msg);
             if (hit418Gate) {
               consecutive418Count++;
+              const max418BeforePause = crawlCookies.length >= 4 ? 4 : 2;
               logAgent(
-                `  ⚠️ Lỗi khi tìm "${kw}": ${msg} (giữ lại trong checkpoint · 418 liên tiếp ${consecutive418Count}/2)`,
+                `  ⚠️ Lỗi khi tìm "${kw}": ${msg} (giữ lại trong checkpoint · 418 liên tiếp ${consecutive418Count}/${max418BeforePause})`,
                 'warn'
               );
-              if (consecutive418Count >= 2 && !pausedReason) {
+              if (consecutive418Count >= max418BeforePause && !pausedReason) {
                 pausedReason = 'shopee_418';
                 agentRun.stopRequested = true;
                 stopProducingEarly = true;

@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.8.2",
-  "build": 19,
-  "releasedAt": "2026-12-17T03:05:50.190Z",
-  "notes": "Toi uu mac dinh Buoc 4 dung Da Endpoint API Anh (100% dau, khong bi CDP om hang doi khi gap 90309999) + tu tra SP ve API ngay trong che do Lai"
+  "version": "2.8.3",
+  "build": 20,
+  "releasedAt": "2026-12-17T03:27:29.913Z",
+  "notes": "Fix 3 loi thuc chien: khoa tran 4 luong song song dung chuan Viet69 Partner API + tu cho 5.5s thu lai khi vuot luong + nang nguong 418 len 4 lan khi nhieu nick"
 }
