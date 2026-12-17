@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.7.0",
-  "build": 13,
-  "releasedAt": "2026-12-17T01:51:30.242Z",
-  "notes": "Chong 418 khac IP: Cau noi Proxy tu dong xac thuc cho trinh duyet giai Captcha trung 100% IP voi luc cao + nut Gan Proxy nhanh tren tung nick"
+  "version": "2.7.1",
+  "build": 14,
+  "releasedAt": "2026-12-17T01:57:46.512Z",
+  "notes": "Them dong goi y ngan cach nhieu ngach bang dau phay va tu canh bao khi dan chuoi dai dinh lien khong co dau phay"
 }

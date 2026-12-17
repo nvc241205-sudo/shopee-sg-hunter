@@ -1624,6 +1624,22 @@
   document.getElementById('btnAlertOpenSettings')?.addEventListener('click', () => document.getElementById('navApiSettings')?.click());
   document.getElementById('btnLogsDownloadXlsx')?.addEventListener('click', () => document.getElementById('btnAgentDownloadXlsx')?.click());
   document.getElementById('btnLogsOpenOutDir')?.addEventListener('click', () => document.getElementById('btnAgentOpenOutDir')?.click());
+  function updateAgNicheHint() {
+    const inp = document.getElementById('agNicheInput');
+    const hint = document.getElementById('agNicheHint');
+    if (!inp || !hint) return;
+    const val = String(inp.value || '').trim();
+    const words = val ? val.split(/\s+/).filter(Boolean).length : 0;
+    const hasSep = /[,;|]/.test(val);
+    if (!hasSep && (val.length >= 65 || words >= 10)) {
+      hint.innerHTML = `⚠️ Chuỗi đang khá dài (${words} từ) mà <strong>chưa có dấu phẩy <code>,</code></strong> — hãy thêm dấu phẩy giữa các sản phẩm để AI tách từ khóa chuẩn hơn!`;
+      hint.className = 'prod-sub text-orange';
+    } else {
+      hint.innerHTML = '💡 Mẹo: Ngăn cách nhiều ngách bằng dấu phẩy <code>,</code> (VD: <code>đồ thú cưng, đèn học, máy tập gym</code>) — tránh dán cả đoạn dài dính liền không có dấu phẩy.';
+      hint.className = 'prod-sub muted';
+    }
+  }
+  document.getElementById('agNicheInput')?.addEventListener('input', updateAgNicheHint);
   document.getElementById('agNicheInput')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1638,6 +1654,7 @@
         if (el && val !== undefined && val !== null && !el.dataset.userTouched) el.value = val;
       };
       setIfEmptyOrBoot('agNicheInput', cfg.niche || 'smart kitchen gadgets');
+      updateAgNicheHint();
       setIfEmptyOrBoot('agKwCount', cfg.keywordCount ?? 6);
       setIfEmptyOrBoot('agMinUsd', cfg.minUsd ?? 1.0);
       setIfEmptyOrBoot('agUsdToSgd', cfg.usdToSgd ?? 1.35);
