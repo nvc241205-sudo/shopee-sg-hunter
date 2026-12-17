@@ -536,8 +536,27 @@ export async function startServer(opts = {}) {
 
       if (req.method === 'POST' && pathname === '/api/agent/pipeline/run') {
         const body = await readJsonBody(req);
-        const state = await startAgentPipeline({ db, workspaceId }, body);
+        const state = await startAgentPipeline({ db, workspaceId, dataDir }, body);
         return sendJson(res, 200, { ok: state.status !== 'error', state });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/agent/config') {
+        const body = await readJsonBody(req);
+        const patch = {};
+        if (body.step4_mode || body.step4Mode) patch.step4Mode = body.step4_mode || body.step4Mode;
+        if (body.cdp_browsers !== undefined || body.cdpBrowsers !== undefined) {
+          patch.cdpBrowsers = Math.min(20, Math.max(1, Number(body.cdp_browsers ?? body.cdpBrowsers) || 10));
+        }
+        if (body.cdp_tabs !== undefined || body.cdpTabsPerBrowser !== undefined) {
+          patch.cdpTabsPerBrowser = Math.min(4, Math.max(1, Number(body.cdp_tabs ?? body.cdpTabsPerBrowser) || 2));
+        }
+        if (body.image_api_endpoints !== undefined || body.imageApiEndpoints !== undefined) {
+          const rawEps = body.image_api_endpoints ?? body.imageApiEndpoints;
+          const arr = Array.isArray(rawEps) ? rawEps : String(rawEps || '').split(/[\r\n,;]+/);
+          patch.imageApiEndpoints = arr.map((s) => String(s || '').trim().replace(/\/+$/, '')).filter((s) => /^https?:\/\//i.test(s));
+        }
+        const config = await saveAgentPipelineConfig(db, patch, workspaceId);
+        return sendJson(res, 200, { ok: true, config });
       }
 
       if (req.method === 'POST' && pathname === '/api/agent/pipeline/stop') {
@@ -546,7 +565,7 @@ export async function startServer(opts = {}) {
 
       if (req.method === 'POST' && pathname === '/api/agent/pipeline/resume') {
         try {
-          const state = await resumeAgentPipeline({ db, workspaceId });
+          const state = await resumeAgentPipeline({ db, workspaceId, dataDir });
           return sendJson(res, 200, { ok: state.status !== 'error', state });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err?.message || String(err) });

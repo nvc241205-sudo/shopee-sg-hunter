@@ -625,7 +625,7 @@ async function ensureShopeeAccountsTable(db) {
   } catch (_) {}
 }
 
-async function isCdpPortAlive(port, timeoutMs = 800) {
+export async function isCdpPortAlive(port, timeoutMs = 800) {
   if (!port) return false;
   try {
     const r = await fetch(`http://127.0.0.1:${port}/json/version`, {

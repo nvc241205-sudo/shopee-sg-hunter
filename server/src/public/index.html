@@ -225,11 +225,25 @@
           </div>
 
           <div class="ui-chip-section" style="gap:6px;">
+            <span class="ui-chip-label">Động cơ ảnh (B4)</span>
+            <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Động cơ lấy ảnh Bước 4">
+              <button type="button" class="ui-chip active" data-step4-mode="hybrid" title="Chạy song song cả Trình duyệt CDP gắn Cookie+Proxy lẫn Bể Endpoint API Check Ảnh để đạt tốc độ tối đa">⚡ Lai (CDP + API)</button>
+              <button type="button" class="ui-chip" data-step4-mode="cdp_direct" title="Chỉ dùng trình duyệt ngầm CDP đi qua từng cặp Cookie|Proxy riêng (không qua videoshopee.com)">🌐 Trực tiếp CDP</button>
+              <button type="button" class="ui-chip" data-step4-mode="image_api" title="Chỉ dùng danh sách Endpoint API Check Ảnh">☁️ Chỉ API Ảnh</button>
+            </div>
+            <select id="agStep4Mode" class="hidden" aria-hidden="true">
+              <option value="hybrid" selected>Lai (CDP + API)</option>
+              <option value="cdp_direct">Trực tiếp CDP</option>
+              <option value="image_api">Chỉ API Ảnh</option>
+            </select>
+          </div>
+
+          <div class="ui-chip-section" style="gap:6px;">
             <span class="ui-chip-label">Luồng check ảnh</span>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="number" id="agImgThreads" min="1" max="64" value="5" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API ảnh song song (mức tối ưu 3–8 luồng đạt ~300 SP/phút, để quá cao >12 dễ bị API bóp băng thông)" />
+              <input type="number" id="agImgThreads" min="1" max="64" value="5" style="width:66px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số luồng gọi API ảnh song song trên mỗi endpoint (tự điều tốc theo tỷ lệ đậu)" />
               <span class="muted" style="font-size:11.5px;">luồng ×</span>
-              <input type="number" id="agImgBatchSize" min="1" max="15" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (khuyên dùng 8–10 SP/lô)" />
+              <input type="number" id="agImgBatchSize" min="1" max="30" value="8" style="width:54px;min-height:30px;padding:3px 7px;font-size:12.5px;" title="Số SP gom trong mỗi 1 lượt gọi API (8–30 SP/lô; lô 20–30 tối ưu khi nhiều server)" />
               <span class="muted" style="font-size:11.5px;">SP/lô</span>
               <span class="badge badge-green" style="font-size:10.5px;padding:2px 7px;" title="Tự giới hạn luồng an toàn, giảm nhịp khi API quá tải và tự chạy Đợt 2 cứu link rớt/timeout">🛡️ Tự điều tốc + Cứu rớt</span>
             </div>
@@ -498,6 +512,37 @@
               </div>
               <div id="affPoolStatusMsg" class="status-msg"></div>
               <div id="shopeeVerifyStatusMsg" class="status-msg"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 4 HIGH-THROUGHPUT ENGINE CONFIG (1,000+ SP/MIN HYBRID CDP + MULTI-ENDPOINT IMAGE API) -->
+        <div class="card ui-card-spacious" style="margin-bottom:20px;">
+          <div class="field-label-row" style="margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+            <div>
+              <h3>⚡ Động Cơ Bước 4 Siêu Tốc (Lai CDP Trực Tiếp + Đa Endpoint API Ảnh)</h3>
+              <p class="muted">Kết hợp song song <strong>Direct Chrome CDP</strong> (chạy qua đúng từng cặp <code>Cookie | Proxy</code>, chặn ảnh/CSS để bắt thẳng JSON <code>pdp/get_pc</code>) cùng <strong>nhiều server API Check Ảnh</strong> để vượt mốc 1.000+ SP/phút.</p>
+            </div>
+            <span id="agStep4CfgBadge" class="badge badge-green">Sẵn sàng · 10 CDP × 2 tab</span>
+          </div>
+          <div class="form-stack">
+            <div class="filter-row" style="gap:12px;">
+              <div class="field">
+                <label for="agCdpBrowsersInput">Số trình duyệt CDP song song (1–20)</label>
+                <input type="number" id="agCdpBrowsersInput" min="1" max="20" value="10" style="width:140px;" title="Máy 32GB RAM chạy mượt 10–15 trình duyệt ngầm chặn media (~130MB/trình duyệt)" />
+              </div>
+              <div class="field">
+                <label for="agCdpTabsInput">Số tab / trình duyệt (1–4)</label>
+                <input type="number" id="agCdpTabsInput" min="1" max="4" value="2" style="width:120px;" title="2 tab/nick cho tốc độ ~70–90 SP/phút mỗi cặp Cookie|Proxy" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="agImageEndpointsInput">Danh sách Endpoint API Check Ảnh (mỗi dòng 1 URL — tự chia tải song song &amp; tự điều tốc độc lập từng server)</label>
+              <textarea id="agImageEndpointsInput" rows="3" class="mono-input" placeholder="https://apicheckvideoshopee.videoshopee.com/api/shopee/batch-analyze-images"></textarea>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btnSaveStep4EngineCfg" class="btn btn-primary btn-sm">💾 Lưu cấu hình Động cơ Bước 4</button>
+              <span id="agStep4CfgMsg" class="status-msg muted"></span>
             </div>
           </div>
         </div>

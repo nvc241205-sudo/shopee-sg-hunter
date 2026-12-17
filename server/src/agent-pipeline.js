@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { getMuseApiConfig, ensureMuse2ApiRunning } from './muse-chat.js';
 import { getScraperResources } from './keyword-scraper.js';
 import { partnerSearchProducts } from './viet69-partner-api.js';
@@ -8,7 +9,11 @@ import { queryProductOfferV2 } from './shopee-openapi.js';
 import { callAffiliateOfferListHttp } from './commission-engine.js';
 import { ingestProductsBatch } from './scoring.js';
 import { IMAGE_API_URL, buildImageCheckXlsxBuffer, extractShopAndItemFromUrl } from './image-checker.js';
+import { ShopeeCdpPdpPool } from './pdp-cdp-pool.js';
+import { listShopeeAccounts } from './shopee-cookie-sync.js';
 
+const __agentDir = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_APP_DATA_DIR = path.resolve(__agentDir, '../../data');
 const DEFAULT_OUTPUT_DIR = 'd:\\shopee-video-pipeline\\data';
 const DEFAULT_PIPELINE_CFG = {
   niche: 'smart kitchen gadgets',
@@ -23,12 +28,31 @@ const DEFAULT_PIPELINE_CFG = {
   outputDir: DEFAULT_OUTPUT_DIR,
   sheetName: 'San pham',
   pushToKho: false,
-  speedPreset: 'turbo', // 'safe' (12) | 'turbo' (24) | 'max' (36)
+  speedPreset: 'turbo', // 'safe' | 'turbo' | 'max'
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
+  step4Mode: 'hybrid', // 'hybrid' (CDP + Image API) | 'cdp_direct' | 'image_api'
+  cdpBrowsers: 10, // up to 20 parallel persistent Chrome/Edge CDP slots (32GB RAM ready!)
+  cdpTabsPerBrowser: 2, // 1..4 concurrent tabs per browser
+  imageApiEndpoints: [IMAGE_API_URL],
   useAssetCache: true,
   cleanDesc: true,
   blacklistKeywords: [],
 };
+
+export function parseImageApiEndpoints(raw) {
+  const arr = Array.isArray(raw) ? raw : String(raw || '').split(/[\r\n,;]+/);
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const clean = String(item || '').trim().replace(/\/+$/, '');
+    if (!clean || !/^https?:\/\//i.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out.length ? out : [IMAGE_API_URL];
+}
 
 export function parseBlacklistTerms(raw) {
   const arr = Array.isArray(raw) ? raw : String(raw || '').split(/[\r\n,;]+/);
@@ -321,6 +345,11 @@ function createEmptyAgentRun() {
     assetsOkCount: 0,
     assetsFailedCount: 0,
     assetsRescuedCount: 0,
+    cdpOkCount: 0,
+    apiOkCount: 0,
+    cdpActiveBrowsers: 0,
+    step4Mode,
+    imageEndpointsCount: imageApiEndpoints.length,
     rescueTotalCount: 0,
     rescueDoneCount: 0,
     rescueActive: false,
@@ -567,7 +596,12 @@ async function ensureAssetCacheTable(db) {
   } catch (_) {}
 }
 
-async function loadAssetCacheMap(db) {
+const assetCacheMemByWs = new Map(); // wsKey -> warm Map<itemId, assetObj> (0ms startup on repeat runs!)
+
+async function loadAssetCacheMap(db, wsKey = 'default') {
+  if (assetCacheMemByWs.has(wsKey)) {
+    return assetCacheMemByWs.get(wsKey);
+  }
   const map = new Map();
   await ensureAssetCacheTable(db);
   try {
@@ -614,6 +648,7 @@ async function loadAssetCacheMap(db) {
       }
     }
   } catch (_) {}
+  assetCacheMemByWs.set(wsKey, map);
   return map;
 }
 
@@ -1139,14 +1174,15 @@ async function sleepInterruptible(ms, shouldStop = null) {
  * Step 4 helper: Fetch images & detailed description for 1 product URL via batch-analyze-images API (`delay: 0`, with user cookie).
  * Automatically backs off 3s/6s/10s on brief network drops so Wi-Fi hiccups don't lose items.
  */
-async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, shouldStop = null) {
+async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, shouldStop = null, apiUrl = IMAGE_API_URL) {
+  const endpoint = String(apiUrl || IMAGE_API_URL).trim() || IMAGE_API_URL;
   let lastErr = '';
   const netBackoffs = [2500, 5000];
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
     if (shouldStop && shouldStop()) break;
     let isNetErr = false;
     try {
-      const resp = await fetch(IMAGE_API_URL, {
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ urls: [url], cookie: cookieStr || '', delay: 0 }),
@@ -1170,11 +1206,19 @@ async function fetchSingleProductAssets(url, cookieStr = '', maxRetries = 1, sho
 }
 
 /**
- * Step 4 BATCH helper: Sends 1–15 URLs per HTTP request using healthy rotated SG cookies.
+ * Step 4 BATCH helper: Sends 1–30 URLs per HTTP request using healthy rotated SG cookies against `apiUrl`.
  * Uses generous dynamic timeout (60s–120s for batches, 45s for single-URL fallback) so slower API responses
- * (~15–25s/req) never get prematurely aborted. Tracks per-cookie health to skip bad cookies automatically.
+ * never get prematurely aborted. Tracks per-cookie health to skip bad cookies automatically.
  */
-async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx = 0, shouldStop = null, cookieFails = null) {
+async function fetchBatchProductAssets(
+  urls = [],
+  cookieList = [''],
+  workerIdx = 0,
+  shouldStop = null,
+  cookieFails = null,
+  apiUrl = IMAGE_API_URL
+) {
+  const endpoint = String(apiUrl || IMAGE_API_URL).trim() || IMAGE_API_URL;
   const out = new Map();
   if (!urls.length) return out;
   const rawCookies = Array.isArray(cookieList) && cookieList.length ? cookieList : [''];
@@ -1183,14 +1227,14 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
   const healthyPool = ordered.filter((c) => (cookieFails?.get(c) || 0) < 3);
   const pool = healthyPool.length ? healthyPool : ordered;
   const primaryCookie = pool[workerIdx % pool.length] || '';
-  const batchTimeoutMs = Math.min(120000, Math.max(60000, urls.length * 12000));
+  const batchTimeoutMs = Math.min(120000, Math.max(60000, urls.length * 6000));
   const netBackoffs = [2500, 5000];
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (shouldStop && shouldStop()) return out;
     const ck = attempt === 1 ? primaryCookie : pool[(workerIdx + 1) % pool.length] || primaryCookie;
     try {
-      const resp = await fetch(IMAGE_API_URL, {
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ urls, cookie: ck, delay: 0 }),
@@ -1238,7 +1282,7 @@ async function fetchBatchProductAssets(urls = [], cookieList = [''], workerIdx =
       const settled = await Promise.all(
         slice.map(async (u, idx) => {
           const ck = pool[(workerIdx + 1 + idx) % pool.length] || altCookie;
-          const single = await fetchSingleProductAssets(u, ck, 1, shouldStop);
+          const single = await fetchSingleProductAssets(u, ck, 1, shouldStop, endpoint);
           return [u, single];
         })
       );
@@ -1561,10 +1605,18 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     Number.isFinite(rawImgThreads) && rawImgThreads >= 1 ? Math.min(64, Math.max(1, Math.floor(rawImgThreads))) : 0;
   const rawImgBatch = Number(opts.img_batch_size ?? opts.imgBatchSize ?? savedCfg.imgBatchSize ?? 0);
   const customImgBatchSize =
-    Number.isFinite(rawImgBatch) && rawImgBatch >= 1 ? Math.min(15, Math.max(1, Math.floor(rawImgBatch))) : 0;
+    Number.isFinite(rawImgBatch) && rawImgBatch >= 1 ? Math.min(30, Math.max(1, Math.floor(rawImgBatch))) : 0;
   const engineMode = ['auto', 'openapi', 'partner_api', 'affiliate_cookie'].includes(opts.engine_mode || opts.engineMode)
     ? opts.engine_mode || opts.engineMode
     : savedCfg.engineMode || 'auto';
+  const rawStep4Mode = opts.step4_mode || opts.step4Mode || savedCfg.step4Mode || 'hybrid';
+  const step4Mode = ['hybrid', 'cdp_direct', 'image_api'].includes(rawStep4Mode) ? rawStep4Mode : 'hybrid';
+  const cdpBrowsers = Math.min(20, Math.max(1, Number(opts.cdp_browsers ?? opts.cdpBrowsers ?? savedCfg.cdpBrowsers ?? 10) || 10));
+  const cdpTabsPerBrowser = Math.min(4, Math.max(1, Number(opts.cdp_tabs ?? opts.cdpTabsPerBrowser ?? savedCfg.cdpTabsPerBrowser ?? 2) || 2));
+  const imageApiEndpoints = parseImageApiEndpoints(
+    opts.image_api_endpoints ?? opts.imageApiEndpoints ?? savedCfg.imageApiEndpoints
+  );
+  const appDataDir = (dbOrCtx && dbOrCtx.dataDir) || opts.dataDir || DEFAULT_APP_DATA_DIR;
   const useAssetCache = opts.use_asset_cache !== undefined ? Boolean(opts.use_asset_cache) : savedCfg.useAssetCache !== false;
   const cleanDesc = opts.clean_desc !== undefined ? Boolean(opts.clean_desc) : savedCfg.cleanDesc !== false;
   const blacklistKeywords =
@@ -1592,6 +1644,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     imgConcurrency: customImgConcurrency,
     imgBatchSize: customImgBatchSize,
     engineMode,
+    step4Mode,
+    cdpBrowsers,
+    cdpTabsPerBrowser,
+    imageApiEndpoints,
     useAssetCache,
     cleanDesc,
     blacklistKeywords,
@@ -1622,6 +1678,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     assetsOkCount: 0,
     assetsFailedCount: 0,
     assetsRescuedCount: 0,
+    cdpOkCount: 0,
+    apiOkCount: 0,
+    cdpActiveBrowsers: 0,
+    step4Mode,
+    imageEndpointsCount: imageApiEndpoints.length,
     rescueTotalCount: 0,
     rescueDoneCount: 0,
     rescueActive: false,
@@ -1662,6 +1723,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
   const runnerPromise = (async () => {
     let step4PromiseRef = null;
+    let cdpPool = null;
     let saveCheckpointNow = () => ({ saved: false, completedCount: 0, pendingCount: 0, remainingKwCount: 0 });
     let writePartialExcelSafe = () => '';
     let flushPendingCache = async () => {};
@@ -1685,7 +1747,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           ? resolveDirectMultiLineKeywords(directMultiLineRaw)
           : runStep1MuseKeywords(db, niche, keywordCount),
         getScraperResources(db),
-        useAssetCache ? loadAssetCacheMap(db) : Promise.resolve(new Map()),
+        useAssetCache ? loadAssetCacheMap(db, wsPaths.key) : Promise.resolve(new Map()),
       ]);
 
       const keywords = s1OrManual.keywords;
@@ -1960,43 +2022,127 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       let cacheFlushCounter = 0;
       const imgCookieFails = new Map();
-      const imgThrottle = createAdaptiveImgThrottle(imgConcurrency, logAgent);
-      const effectiveWorkerPoolSize = imgThrottle.hardCap;
-      agentRun.activeImgWorkers = imgThrottle.getSnapshot().currentLimit;
+      const useImageApiEngine = step4Mode === 'hybrid' || step4Mode === 'image_api';
+      const useCdpEngine = step4Mode === 'hybrid' || step4Mode === 'cdp_direct';
+
+      // Independent adaptive throttle per Image API endpoint so multiple endpoints scale linearly!
+      const perEndpointReqThreads = Math.max(1, Math.ceil(imgConcurrency / imageApiEndpoints.length));
+      const endpointThrottles = imageApiEndpoints.map((epUrl, epIdx) => ({
+        epUrl,
+        epIdx,
+        throttle: createAdaptiveImgThrottle(
+          perEndpointReqThreads,
+          epIdx === 0 ? logAgent : null,
+          { startCap: Math.min(perEndpointReqThreads, 10), hardCap: Math.min(perEndpointReqThreads, 16) }
+        ),
+      }));
+
+      const getTotalActiveApiWorkers = () =>
+        endpointThrottles.reduce((sum, e) => sum + e.throttle.getSnapshot().currentLimit, 0);
+
+      agentRun.activeImgWorkers = useImageApiEngine ? getTotalActiveApiWorkers() : 0;
       agentRun.throttleCooldownMs = 0;
 
       const updateStep4StatsAndCard = () => {
         const attempted = Math.max(doneAssets, enriched.length + agentRun.assetsFailedCount);
         agentRun.assetsOkCount = enriched.length;
         agentRun.imgSuccessRate = attempted > 0 ? Math.round((enriched.length / attempted) * 100) : 100;
-        const th = imgThrottle.getSnapshot();
-        agentRun.activeImgWorkers = th.currentLimit;
-        agentRun.throttleCooldownMs = th.cooldownMs;
+        const activeApi = useImageApiEngine ? getTotalActiveApiWorkers() : 0;
+        const activeCdp = cdpPool ? cdpPool.getActiveSlots().length : 0;
+        agentRun.cdpActiveBrowsers = activeCdp;
+        agentRun.activeImgWorkers = activeApi + activeCdp * cdpTabsPerBrowser;
+        agentRun.throttleCooldownMs = endpointThrottles[0]?.throttle.getSnapshot().cooldownMs || 0;
         refreshRunSpeedMetrics(agentRun, enriched.length);
         const failPart = agentRun.assetsFailedCount > 0 ? ` · ${agentRun.assetsFailedCount} rớt` : '';
+        const engPart =
+          agentRun.cdpOkCount > 0 && agentRun.apiOkCount > 0
+            ? ` · CDP:${agentRun.cdpOkCount} + API:${agentRun.apiOkCount}`
+            : agentRun.cdpOkCount > 0
+            ? ` · CDP:${agentRun.cdpOkCount}`
+            : '';
         const cachePart = agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : '';
         setStepStatus(
           4,
           'running',
-          `${enriched.length}/${qualifiedCount} đậu${failPart} (${agentRun.imgSuccessRate}% · ${th.currentLimit} luồng · ${agentRun.speedPerMin} SP/phút${cachePart})`
+          `${enriched.length}/${qualifiedCount} đậu${failPart} (${agentRun.imgSuccessRate}% · ${agentRun.speedPerMin} SP/phút${engPart}${cachePart})`
         );
       };
 
-      // ---- STEP 4 CONSUMERS: BATCHED + ADAPTIVE THROTTLE + HEALTHY-COOKIE ROTATING + AUTO-CHECKPOINT ----
-      const assetWorker = async (workerIdx) => {
-        if (workerIdx > 0) await sleepInterruptible(workerIdx * 280, () => agentRun.stopRequested);
+      const recordSingleProductOutcome = (prod, asset, url, parsed, itemIdKey, sourceTag = 'api') => {
+        if (asset && asset.ok && asset.images.length > 0 && itemIdKey && !asset.cached) {
+          const cacheObj = {
+            ok: true,
+            cached: true,
+            item_id: itemIdKey,
+            shop_id: asset.shop_id || prod.shop_id || parsed.shop_id || '',
+            title: asset.title || prod.name || '',
+            images: asset.images,
+            description: asset.description || '',
+          };
+          assetCache.set(itemIdKey, cacheObj);
+          newCacheEntries.push(cacheObj);
+          cacheFlushCounter++;
+        }
+
+        inFlightProducts.delete(prod);
+        doneAssets++;
+        itemsSinceCheckpoint++;
+
+        const finalImages = asset?.images?.length ? asset.images : prod.image_url ? [prod.image_url] : [];
+        const finalTitle = asset?.title || prod.name || '';
+        const rawDescText = asset?.description || '';
+        const finalDesc = cleanDesc ? cleanDescriptionForVideoAI(rawDescText, finalTitle) : rawDescText;
+        const finalShopId = asset?.shop_id || prod.shop_id || parsed.shop_id || '';
+        const finalItemId = String(prod.item_id || asset?.item_id || parsed.item_id || '');
+        const image1 = formatImagesCell(finalImages, imagesMode);
+
+        if (url && image1) {
+          if (asset?.cached) agentRun.cacheHits++;
+          else if (sourceTag === 'cdp') agentRun.cdpOkCount++;
+          else agentRun.apiOkCount++;
+          enriched.push({
+            url,
+            item_id: finalItemId,
+            shop_id: finalShopId,
+            name: finalTitle,
+            price: prod.price,
+            commission_rate: prod.commission_rate,
+            commission_money: prod.commission_money,
+            commission_usd: prod.commission_usd,
+            image1,
+            images_count: finalImages.length,
+            desc: finalDesc,
+            asset_ok: Boolean(asset?.ok),
+            cached: Boolean(asset?.cached),
+          });
+          agentRun.assetsOkCount = enriched.length;
+          return true;
+        }
+        agentRun.assetsFailedCount++;
+        const failKey = finalItemId || url;
+        if (failKey && !failedSeenIds.has(failKey)) {
+          failedSeenIds.add(failKey);
+          failedProducts.push(prod);
+        }
+        return false;
+      };
+
+      // ---- ENGINE B: MULTI-ENDPOINT IMAGE API CONSUMERS (ADAPTIVE THROTTLE PER ENDPOINT) ----
+      const assetWorker = async (workerIdx, epEntry) => {
+        const { epUrl, throttle: epThrottle } = epEntry;
+        if (workerIdx > 0) await sleepInterruptible(workerIdx * 240, () => agentRun.stopRequested);
         while (!agentRun.stopRequested) {
           if (maxVideos > 0 && agentRun.assetsOkCount >= maxVideos) {
             break;
           }
-          const acquired = await imgThrottle.acquire(() => agentRun.stopRequested);
+          const acquired = await epThrottle.acquire(() => agentRun.stopRequested);
           if (!acquired) break;
 
           let released = false;
           const safeRelease = () => {
             if (!released) {
               released = true;
-              imgThrottle.release();
+              epThrottle.release();
             }
           };
 
@@ -2010,7 +2156,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               continue;
             }
 
-            const thSnap = imgThrottle.getSnapshot();
+            const thSnap = epThrottle.getSnapshot();
             if (thSnap.cooldownMs > 0) {
               await sleepInterruptible(thSnap.cooldownMs, () => agentRun.stopRequested);
               if (agentRun.stopRequested) {
@@ -2021,7 +2167,6 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
             for (const p of batchProds) inFlightProducts.add(p);
 
-            // Split batch into instant 0ms cache hits vs network misses
             const prepared = batchProds.map((prod) => {
               const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
               const parsed = extractShopAndItemFromUrl(url);
@@ -2037,7 +2182,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                   uniqueImgCookies.length ? uniqueImgCookies : [''],
                   workerIdx,
                   () => agentRun.stopRequested,
-                  imgCookieFails
+                  imgCookieFails,
+                  epUrl
                 )
               : new Map();
 
@@ -2051,75 +2197,21 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               if (agentRun.stopRequested) break;
               const { prod, url, parsed, itemIdKey, cachedAsset } = entry;
               let asset = cachedAsset;
-              if (asset) {
-                agentRun.cacheHits++;
-              } else {
+              if (!asset) {
                 batchNetAttempted++;
                 asset = fetchedMap.get(url) || { ok: false, cached: false, images: [], description: '', title: '' };
-                if (asset.ok && asset.images.length > 0 && itemIdKey) {
-                  batchNetOk++;
-                  const cacheObj = {
-                    ok: true,
-                    cached: true,
-                    item_id: itemIdKey,
-                    shop_id: asset.shop_id || prod.shop_id || parsed.shop_id || '',
-                    title: asset.title || prod.name || '',
-                    images: asset.images,
-                    description: asset.description || '',
-                  };
-                  assetCache.set(itemIdKey, cacheObj);
-                  newCacheEntries.push(cacheObj);
-                  cacheFlushCounter++;
-                }
+                if (asset.ok && asset.images.length > 0) batchNetOk++;
               }
-
-              inFlightProducts.delete(prod);
-              doneAssets++;
               batchDoneCount++;
-              itemsSinceCheckpoint++;
-
-              const finalImages = asset.images.length ? asset.images : prod.image_url ? [prod.image_url] : [];
-              const finalTitle = asset.title || prod.name || '';
-              const rawDescText = asset.description || '';
-              const finalDesc = cleanDesc ? cleanDescriptionForVideoAI(rawDescText, finalTitle) : rawDescText;
-              const finalShopId = asset.shop_id || prod.shop_id || parsed.shop_id || '';
-              const finalItemId = String(prod.item_id || asset.item_id || parsed.item_id || '');
-              const image1 = formatImagesCell(finalImages, imagesMode);
-
-              if (url && image1) {
-                batchOkCount++;
-                enriched.push({
-                  url,
-                  item_id: finalItemId,
-                  shop_id: finalShopId,
-                  name: finalTitle,
-                  price: prod.price,
-                  commission_rate: prod.commission_rate,
-                  commission_money: prod.commission_money,
-                  commission_usd: prod.commission_usd,
-                  image1,
-                  images_count: finalImages.length,
-                  desc: finalDesc,
-                  asset_ok: asset.ok,
-                  cached: Boolean(asset.cached),
-                });
-                agentRun.assetsOkCount = enriched.length;
-              } else {
-                batchFailCount++;
-                agentRun.assetsFailedCount++;
-                const failKey = finalItemId || url;
-                if (failKey && !failedSeenIds.has(failKey)) {
-                  failedSeenIds.add(failKey);
-                  failedProducts.push(prod);
-                }
-              }
+              const passed = recordSingleProductOutcome(prod, asset, url, parsed, itemIdKey, 'api');
+              if (passed) batchOkCount++;
+              else batchFailCount++;
             }
 
             if (batchNetAttempted > 0) {
-              imgThrottle.recordBatch(batchNetOk, batchNetAttempted);
+              epThrottle.recordBatch(batchNetOk, batchNetAttempted);
             }
 
-            // Periodically flush SQLite cache, live partial Excel, and atomic checkpoint
             if (cacheFlushCounter >= 32 && newCacheEntries.length > 0) {
               cacheFlushCounter = 0;
               flushPendingCache().catch(() => {});
@@ -2131,15 +2223,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             updateStep4StatsAndCard();
 
             if (batchDoneCount > 0) {
-              const thNow = imgThrottle.getSnapshot();
+              const epLabel = imageApiEndpoints.length > 1 ? ` [Node #${epEntry.epIdx + 1}]` : '';
               if (batchFailCount > 0) {
                 logAgent(
-                  `  [B4 ${doneAssets}/${qualifiedCount}] ⚠️ Lô ${batchOkCount}/${batchDoneCount} SP đậu · ${batchFailCount} rớt (đưa vào Đợt 2 cứu) · Tổng ${enriched.length} đậu/${agentRun.assetsFailedCount} rớt (${agentRun.imgSuccessRate}% · ${thNow.currentLimit} luồng)`,
+                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ⚠️ Lô ${batchOkCount}/${batchDoneCount} SP đậu · ${batchFailCount} rớt (đưa vào Đợt 2 cứu) · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}%)`,
                   'warn'
                 );
               } else {
                 logAgent(
-                  `  [B4 ${doneAssets}/${qualifiedCount}] ✓ Lô ${batchOkCount}/${batchDoneCount} SP đậu · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}% · ${thNow.currentLimit} luồng · ${agentRun.speedPerMin} SP/phút · 💾 đã lưu tạm)`,
+                  `  [B4${epLabel} ${doneAssets}/${qualifiedCount}] ✓ Lô ${batchOkCount}/${batchDoneCount} SP đậu · Tổng ${enriched.length} đậu (${agentRun.imgSuccessRate}% · ${agentRun.speedPerMin} SP/phút · 💾 đã lưu tạm)`,
                   'ok'
                 );
               }
@@ -2150,7 +2242,115 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         }
       };
 
-      step4PromiseRef = Promise.all(Array.from({ length: effectiveWorkerPoolSize }, (_, wIdx) => assetWorker(wIdx)));
+      // ---- ENGINE A: DIRECT CHROME CDP PDP INTERCEPTOR POOL (COOKIE + PROXY PERSISTENT PROFILES) ----
+      const startCdpStep4Workers = async () => {
+        if (!useCdpEngine) return;
+        try {
+          const savedAccounts = await listShopeeAccounts(db).catch(() => []);
+          const cdpAccounts = savedAccounts.filter((a) => a.has_cookie && a.cookie_header);
+          if (!cdpAccounts.length) {
+            if (step4Mode === 'cdp_direct') {
+              logAgent('⚠️ Chưa có tài khoản trong Quản lý Tài khoản Shopee SG để chạy CDP trực tiếp — tự dùng API Check Ảnh.', 'warn');
+            }
+            return;
+          }
+          cdpPool = new ShopeeCdpPdpPool({
+            accounts: cdpAccounts,
+            dataDir: appDataDir,
+            maxBrowsers: cdpBrowsers,
+            tabsPerBrowser: cdpTabsPerBrowser,
+            logFn: logAgent,
+          });
+          const boot = await cdpPool.init();
+          agentRun.cdpActiveBrowsers = boot.started;
+          if (!boot.started) return;
+          logAgent(
+            `🌐 Động cơ CDP Trực Tiếp đã khởi động: ${boot.started} trình duyệt (${boot.totalTabs} tab song song · chặn ảnh/CSS · gắn đúng Proxy từng nick)!`,
+            'ok'
+          );
+
+          const runners = cdpPool.getAllTabRunners();
+          await Promise.all(
+            runners.map(async ({ slot, tab }) => {
+              while (!agentRun.stopRequested && !slot.disabled) {
+                if (maxVideos > 0 && agentRun.assetsOkCount >= maxVideos) break;
+                const popped = popBestAssetBatch(1);
+                if (!popped.length) {
+                  if (step2Done) break;
+                  await waitForQueueOrEnd();
+                  continue;
+                }
+                const prod = popped[0];
+                inFlightProducts.add(prod);
+                const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
+                const parsed = extractShopAndItemFromUrl(url);
+                const itemIdKey = String(prod.item_id || parsed.item_id || '');
+                const cachedAsset = useAssetCache && itemIdKey ? assetCache.get(itemIdKey) : null;
+
+                let asset = cachedAsset;
+                if (!asset && url) {
+                  asset = await slot.fetchProductOnTab(
+                    tab,
+                    url,
+                    { item_id: itemIdKey, shop_id: prod.shop_id || parsed.shop_id, title: prod.name },
+                    12000
+                  );
+                }
+
+                // If Shopee asked this CDP profile to verify (`blocked: true`) and Image API engine is ALSO running,
+                // hand the product right back to `assetQueue` so Image API completes it with zero loss!
+                if (asset && asset.blocked && useImageApiEngine && !agentRun.stopRequested) {
+                  inFlightProducts.delete(prod);
+                  assetQueue.push(prod);
+                  notifyAssetWorkers();
+                  continue;
+                }
+
+                recordSingleProductOutcome(prod, asset || { ok: false, images: [] }, url, parsed, itemIdKey, 'cdp');
+
+                if (cacheFlushCounter >= 24 && newCacheEntries.length > 0) {
+                  cacheFlushCounter = 0;
+                  flushPendingCache().catch(() => {});
+                }
+                if (enriched.length - lastPartialSavedCount >= 50) {
+                  writePartialExcelSafe();
+                }
+                maybeSaveCheckpoint(false);
+                updateStep4StatsAndCard();
+              }
+            })
+          );
+        } catch (cdpErr) {
+          logAgent(`⚠️ Động cơ CDP Trực Tiếp tạm dừng: ${cdpErr?.message || cdpErr}`, 'warn');
+        } finally {
+          if (cdpPool) {
+            await cdpPool.closeAll().catch(() => {});
+            agentRun.cdpActiveBrowsers = 0;
+          }
+        }
+      };
+
+      const step4Promises = [];
+      if (useImageApiEngine) {
+        let globalWIdx = 0;
+        for (const epEntry of endpointThrottles) {
+          const poolSize = epEntry.throttle.hardCap;
+          for (let i = 0; i < poolSize; i++) {
+            const idx = globalWIdx++;
+            step4Promises.push(assetWorker(idx, epEntry));
+          }
+        }
+      }
+      if (useCdpEngine) {
+        step4Promises.push(startCdpStep4Workers());
+      }
+      if (!step4Promises.length) {
+        // Safety net: always have at least 1 Image API pool if neither was configured
+        for (let i = 0; i < endpointThrottles[0].throttle.hardCap; i++) {
+          step4Promises.push(assetWorker(i, endpointThrottles[0]));
+        }
+      }
+      step4PromiseRef = Promise.all(step4Promises);
 
       // ---- STEP 2 + STEP 3 STREAMING PRODUCERS ----
       let kwCursor = 0;
@@ -2365,13 +2565,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             });
 
             const urls = prepared.map((p) => p.url).filter(Boolean);
+            const rescueEp = imageApiEndpoints[wIdx % imageApiEndpoints.length] || IMAGE_API_URL;
             const fetchedMap = urls.length
               ? await fetchBatchProductAssets(
                   urls,
                   uniqueImgCookies.length ? uniqueImgCookies : [''],
                   wIdx + 3,
                   () => agentRun.stopRequested,
-                  imgCookieFails
+                  imgCookieFails,
+                  rescueEp
                 )
               : new Map();
 
@@ -2513,10 +2715,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       refreshRunSpeedMetrics(agentRun, readyForVideo.length);
       const rescueSummary = agentRun.assetsRescuedCount > 0 ? ` · cứu đợt 2 +${agentRun.assetsRescuedCount}` : '';
       const failedSummary = agentRun.assetsFailedCount > 0 ? ` · ${agentRun.assetsFailedCount} rớt` : '';
+      const engDoneNote =
+        agentRun.cdpOkCount > 0 && agentRun.apiOkCount > 0
+          ? ` · CDP:${agentRun.cdpOkCount} + API:${agentRun.apiOkCount}`
+          : agentRun.cdpOkCount > 0
+          ? ` · CDP:${agentRun.cdpOkCount}`
+          : '';
       setStepStatus(
         4,
         'done',
-        `${readyForVideo.length}/${denomQual} SP đậu (${agentRun.imgSuccessRate}%${rescueSummary}${failedSummary} · ${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
+        `${readyForVideo.length}/${denomQual} SP đậu (${agentRun.imgSuccessRate}%${engDoneNote}${rescueSummary}${failedSummary} · ${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
       );
 
       if (!readyForVideo.length) {
@@ -2588,6 +2796,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           `💾 Đã bảo toàn an toàn phiên dở: ${cpInfo.completedCount} SP đã có ảnh · ${cpInfo.pendingCount} SP chờ cào tiếp · ${cpInfo.remainingKwCount} từ khóa còn lại.${rescuedCount > 0 ? ' Bạn có thể bấm "Tiếp tục cào nốt" hoặc "Xuất SP đã cào được" ngay!' : ''}`,
           'ok'
         );
+      }
+    } finally {
+      if (cdpPool) {
+        await cdpPool.closeAll().catch(() => {});
+        agentRun.cdpActiveBrowsers = 0;
       }
     }
   })();

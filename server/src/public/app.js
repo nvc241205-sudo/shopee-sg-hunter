@@ -1550,6 +1550,10 @@
     document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.speedMode === spdVal);
     });
+    const s4Val = document.getElementById('agStep4Mode')?.value || 'hybrid';
+    document.querySelectorAll('#agStep4ModeChips .ui-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.step4Mode === s4Val);
+    });
   }
 
   function renderAgLogsBox() {
@@ -1606,6 +1610,48 @@
       if (def && batEl) { batEl.value = String(def.batch); batEl.dataset.userTouched = '1'; }
       syncStyleguideChips();
     });
+  });
+
+  document.querySelectorAll('#agStep4ModeChips .ui-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sel = document.getElementById('agStep4Mode');
+      if (sel) {
+        sel.value = btn.dataset.step4Mode || 'hybrid';
+        sel.dataset.userTouched = '1';
+      }
+      syncStyleguideChips();
+    });
+  });
+
+  document.getElementById('btnSaveStep4EngineCfg')?.addEventListener('click', async () => {
+    const msg = document.getElementById('agStep4CfgMsg');
+    const cdpBrowsers = Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10));
+    const cdpTabs = Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2));
+    const rawEndpoints = String(document.getElementById('agImageEndpointsInput')?.value || '').trim();
+    const step4Mode = document.getElementById('agStep4Mode')?.value || 'hybrid';
+    try {
+      const res = await api('/api/agent/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          step4_mode: step4Mode,
+          cdp_browsers: cdpBrowsers,
+          cdp_tabs: cdpTabs,
+          image_api_endpoints: rawEndpoints,
+        }),
+      });
+      const eps = Array.isArray(res.config?.imageApiEndpoints) ? res.config.imageApiEndpoints : [];
+      const badge = document.getElementById('agStep4CfgBadge');
+      if (badge) badge.textContent = `✓ ${cdpBrowsers} CDP × ${cdpTabs} tab · ${Math.max(1, eps.length)} API Node`;
+      if (msg) {
+        msg.textContent = `✓ Đã lưu cấu hình Động cơ Bước 4 (${cdpBrowsers} CDP × ${cdpTabs} tab · ${Math.max(1, eps.length)} endpoint API ảnh)!`;
+        msg.className = 'status-msg text-green';
+      }
+    } catch (e) {
+      if (msg) {
+        msg.textContent = '✕ ' + e.message;
+        msg.className = 'status-msg text-red';
+      }
+    }
   });
 
   document.querySelectorAll('#agLogFilterChips .ui-chip').forEach((btn) => {
@@ -1686,6 +1732,18 @@
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
+      setIfEmptyOrBoot('agStep4Mode', cfg.step4Mode || 'hybrid');
+      setIfEmptyOrBoot('agCdpBrowsersInput', Number(cfg.cdpBrowsers) || 10);
+      setIfEmptyOrBoot('agCdpTabsInput', Number(cfg.cdpTabsPerBrowser) || 2);
+      const epEl = document.getElementById('agImageEndpointsInput');
+      if (epEl && !epEl.dataset.userTouched && Array.isArray(cfg.imageApiEndpoints) && cfg.imageApiEndpoints.length) {
+        epEl.value = cfg.imageApiEndpoints.join('\n');
+      }
+      const s4Badge = document.getElementById('agStep4CfgBadge');
+      if (s4Badge) {
+        const epCnt = Array.isArray(cfg.imageApiEndpoints) && cfg.imageApiEndpoints.length ? cfg.imageApiEndpoints.length : 1;
+        s4Badge.textContent = `Sẵn sàng · ${Number(cfg.cdpBrowsers) || 10} CDP × ${Number(cfg.cdpTabsPerBrowser) || 2} tab · ${epCnt} API Node`;
+      }
       const uc = document.getElementById('agUseCacheChk');
       if (uc && !uc.dataset.userTouched) uc.checked = cfg.useAssetCache !== false;
       const pk = document.getElementById('agPushKhoChk');
@@ -1795,7 +1853,11 @@
           : st.assetsRescuedCount > 0
           ? ` · 🛟 +${st.assetsRescuedCount} cứu`
           : '';
-        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút · ${sec}s${thrTxt}${rateTxt}${rescueTxt}${cacheTxt}`;
+        const splitTxt =
+          st.cdpOkCount > 0 || st.apiOkCount > 0
+            ? ` · ${st.cdpOkCount > 0 ? `CDP:${st.cdpOkCount}` : ''}${st.cdpOkCount > 0 && st.apiOkCount > 0 ? '+' : ''}${st.apiOkCount > 0 ? `API:${st.apiOkCount}` : ''}`
+            : '';
+        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút · ${sec}s${thrTxt}${rateTxt}${splitTxt}${rescueTxt}${cacheTxt}`;
         speedBadge.classList.remove('hidden');
       } else {
         speedBadge.classList.add('hidden');
@@ -1943,9 +2005,13 @@
       output_dir: document.getElementById('agOutputDir')?.value.trim(),
       images_mode: document.getElementById('agImagesMode')?.value || 'first',
       speed_preset: document.getElementById('agSpeedPreset')?.value || 'turbo',
-      img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 12)),
-      img_batch_size: Math.min(15, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 8)),
+      img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 5)),
+      img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 8)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',
+      step4_mode: document.getElementById('agStep4Mode')?.value || 'hybrid',
+      cdp_browsers: Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10)),
+      cdp_tabs: Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2)),
+      image_api_endpoints: String(document.getElementById('agImageEndpointsInput')?.value || '').trim(),
       use_asset_cache: document.getElementById('agUseCacheChk')?.checked !== false,
       clean_desc: document.getElementById('agCleanDescChk')?.checked !== false,
       blacklist_keywords: parseClientBlacklist(document.getElementById('agBlacklistInput')?.value || ''),
