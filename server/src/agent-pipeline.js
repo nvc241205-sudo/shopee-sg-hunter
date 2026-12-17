@@ -4,13 +4,18 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { getMuseApiConfig, ensureMuse2ApiRunning } from './muse-chat.js';
 import { getScraperResources } from './keyword-scraper.js';
-import { partnerSearchProducts } from './viet69-partner-api.js';
+import { partnerSearchProducts, partnerCheckCommission } from './viet69-partner-api.js';
 import { queryProductOfferV2 } from './shopee-openapi.js';
 import { callAffiliateOfferListHttp } from './commission-engine.js';
 import { ingestProductsBatch } from './scoring.js';
 import { IMAGE_API_URL, buildImageCheckXlsxBuffer, extractShopAndItemFromUrl } from './image-checker.js';
 import { ShopeeCdpPdpPool } from './pdp-cdp-pool.js';
 import { listShopeeAccounts } from './shopee-cookie-sync.js';
+import {
+  generateShopeeTurboKeywords,
+  translateNicheToEnglish,
+  CONVERSATIONAL_JUNK_RE,
+} from './keyword-turbo.js';
 
 const __agentDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DATA_DIR = path.resolve(__agentDir, '../../data');
@@ -18,7 +23,9 @@ const DEFAULT_OUTPUT_DIR = 'd:\\shopee-video-pipeline\\data';
 const DEFAULT_PIPELINE_CFG = {
   niche: 'smart kitchen gadgets',
   keywordCount: 15,
-  limitPerKeyword: 0, // 0 = max
+  keywordSource: 'shopee_turbo', // 'shopee_turbo' (default 0.5-2s live Shopee SG) | 'muse' | 'hybrid'
+  limitPerKeyword: 300, // 150 | 300 (Turbo sweet spot) | 500 | 0 (= max)
+  sortBy: 'relevancy', // 'relevancy' | 'sales'
   minUsd: 1.0,
   usdToSgd: 1.35,
   minPriceSgd: 0,
@@ -333,13 +340,16 @@ function createEmptyAgentRun() {
     niche: '',
     currentStep: 0, // 1..5
     steps: [
-      { num: 1, name: 'Tìm từ khóa (Muse API)', status: 'pending', detail: '' },
+      { num: 1, name: 'Tìm từ khóa (Shopee SG Turbo)', status: 'pending', detail: '' },
       { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '' },
       { num: 3, name: 'Lọc Hoa hồng > 1 USD (SGD)', status: 'pending', detail: '' },
       { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '' },
       { num: 5, name: 'Xuất file Excel Video AI (San pham)', status: 'pending', detail: '' },
     ],
     keywords: [],
+    keywordSource: 'shopee_turbo',
+    preFilteredSavedCount: 0,
+    commCacheHits: 0,
     rawCount: 0,
     qualifiedCount: 0,
     assetsOkCount: 0,
@@ -687,223 +697,148 @@ async function saveAssetCacheBatch(db, entries = []) {
   } catch (_) {}
 }
 
-const SG_NICHE_SEED_BOOST = [
-  [/pet|thú cưng|thu cung|chó|mèo|cat|dog/i, ['automatic pet feeder', 'cat water fountain', 'pet grooming vacuum', 'self cleaning cat litter box', 'dog harness leash set', 'pet hair remover roller']],
-  [/spice|gia vị|seasoning|kitchen|bếp|nhà bếp|nha bep/i, ['spice rack organizer', 'rotating spice jar set', 'electric pepper grinder', 'under sink kitchen organizer', 'oil dispenser bottle glass', 'magnetic spice jars']],
-  [/car|xe hơi|xe hoi|ô tô|o tô|oto|\bo to\b|sửa xe|phụ kiện xe|phu kien xe|auto|vehicle|repair/i, ['portable car tire inflator', 'car jump starter power bank', 'car repair tool kit', 'cordless car vacuum cleaner', 'magnetic car phone holder', 'car seat gap organizer']],
-  [/garden|làm vườn|lam vuon|cây|plant/i, ['garden hose spray nozzle', 'solar garden pathway lights', 'gardening pruning shears set', 'automatic plant watering kit', 'led plant grow light', 'collapsible garden hose']],
-  [/network|ethernet|lan|dây mạng|day mang|wifi|router/i, ['cat8 ethernet cable', 'wifi 6 range extender', 'usb c gigabit ethernet adapter', 'flat cat6 lan cable', 'network cable crimping tool kit', 'mesh wifi router']],
-  [/camera|cctv|webcam|dashcam/i, ['wifi indoor security camera', 'mini car dash cam', 'wireless outdoor cctv camera', '4k webcam with microphone', 'baby monitor wifi camera', 'magnetic mini body camera']],
-  [/fan|quạt|quat|cooling|mát/i, ['portable neck fan rechargeable', 'clip on desk fan', 'high speed handheld mini fan', 'bladeless standing fan', 'usb stroller fan', 'air circulator table fan']],
-  [/curtain|rèm|rem cua|blind|màn/i, ['blackout thermal curtains', 'magnetic mosquito door screen', 'no drill curtain rod', 'sheer linen window curtains', 'roller blinds blackout', 'motorized smart curtain']],
-  [/pillow|chăn|gối|blanket|bedding|duvet/i, ['ergonomic memory foam pillow', 'cooling ice silk blanket', 'cervical neck support pillow', 'bamboo cooling bedsheet set', 'weighted blanket breathable', 'hotel goose down pillow']],
-  [/bed|giường|mattress|nệm/i, ['foldable guest bed mattress', 'cooling gel mattress topper', 'under bed storage organizer', 'bedside caddy organizer', 'waterproof mattress protector', 'adjustable bed backrest']],
-  [/keyboard|mouse|bàn phím|ban phim|chuột|desk|gaming/i, ['wireless mechanical keyboard', 'ergonomic vertical mouse', 'monitor light bar led', 'desk mat leather xl', 'laptop cooling stand aluminum', 'usb c docking station']],
-  [/phone|điện thoại|dien thoai|charger|sạc|cable/i, ['magsafe wireless power bank', 'gan 65w fast charger', 'magnetic phone tripod stand', 'retractable car charger', 'wireless charging station 3 in 1', 'bluetooth selfie stick tripod']],
-  [/beauty|skincare|makeup|làm đẹp|lam dep|mỹ phẩm|my pham/i, ['led makeup mirror rechargeable', 'rotating makeup organizer', 'facial cleansing brush electric', 'mini skincare fridge', 'hair straightener brush cordless', 'sonic facial massager']],
-  [/clean|dọn dẹp|don dep|vệ sinh|ve sinh|vacuum|mop/i, ['electric spin scrubber', 'cordless handheld vacuum', 'flat spin mop bucket set', 'window glass cleaner magnetic', 'steam cleaner handheld', 'automatic soap dispenser']],
-  [/necklace|vòng cổ|vong co|dây chuyền|day chuyen|jewelry|trang sức|trang suc|bracelet|vòng tay|earring|bông tai|ring|nhẫn/i, ['925 sterling silver necklace', '18k gold plated pendant necklace', 'freshwater pearl choker necklace', 'stainless steel waterproof necklace', 'minimalist layered gold necklace', 'zirconia heart pendant necklace']],
-];
+// ============================================================================
+// STEP 2 TURBO HELPERS: 24H SQLITE COMMISSION CACHE + SHARED 4-SLOT SEMAPHORE
+// ============================================================================
+const COMM_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-const SUGGEST_JUNK_RE = /\b(near me|nearby|singapore|sg|shopee|lazada|amazon|qoo10|ikea|decathlon|courts|harvey norman|walmart|home depot|autozone|halfords|costco|target|best buy|argos|bunnings|review|reviews|reddit|wiki|meaning|definition|how to|diy|recipe|salary|job|course|pdf|download|free|cheap|used|second hand|repair shop|service|mechanic|rental|hire|in chinese|in malay|in vietnamese|length guide|size guide|size chart|how to wear|history of|translation|korean bbq|santa real)\b/i;
-const CONVERSATIONAL_JUNK_RE = /^(i'm|i am|im\s|you're|we're|it's|that's|who\s|what\s|why\s|how\s|where\s|when\s|is\s|are\s|was\s|were\s|want to\s|would you\s|done\b|here (are|is)\b|sure\b|certainly\b|below\b|list of\b|i added\b|i'll\s)/i;
-const VIETNAMESE_DIACRITIC_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
-const VIETNAMESE_ASCII_HINT_RE = /\b(o to|oto|xe hoi|nha bep|phu kien|thoi trang|gia dung|thu cung|dien thoai|do choi|lam dep|my pham|giay dep|tui xach|dong ho|noi that|the thao|van phong|du lich|cam trai|be yeu|me va be|nha cua|doi song|moc khoa|vong co|day chuyen|trang suc)\b/i;
-
-const FASHION_NICHE_RE = /necklace|vòng cổ|dây chuyền|jewelry|trang sức|bracelet|vòng tay|earring|bông tai|ring|nhẫn|dress|váy|shirt|áo|pants|quần|bag|túi|shoe|giày|hat|mũ|watch|đồng hồ|glasses|kính|scarf|khăn|fashion|thời trang|clothing/i;
-
-const FASHION_BUYER_MODIFIERS = [
-  '925 silver',
-  '18k gold plated',
-  'stainless steel',
-  'minimalist',
-  'vintage',
-  'pearl',
-  'layered',
-  'waterproof',
-  'pendant',
-  'gift set',
-  'luxury',
-  'trendy',
-  'for women',
-  'for men',
-  'korean style',
-  'dainty',
-];
-
-const ECOM_BUYER_MODIFIERS = [
-  'organizer',
-  'portable',
-  'wireless',
-  'rechargeable',
-  'electric',
-  'heavy duty',
-  'foldable',
-  'smart',
-  'mini',
-  'set',
-  'kit',
-  'adjustable',
-  'waterproof',
-  'accessories',
-  'holder',
-  'stand',
-];
-
-async function translateNicheToEnglish(text) {
-  const cleaned = String(text || '').trim();
-  if (!cleaned) return '';
-  const looksVietnamese = VIETNAMESE_DIACRITIC_RE.test(cleaned) || VIETNAMESE_ASCII_HINT_RE.test(cleaned);
-  // Skip translate call if already pure ASCII English (unless it's unaccented Vietnamese like "nha bep" or "o to")
-  if (/^[\x20-\x7E]+$/.test(cleaned) && !looksVietnamese) return cleaned;
-  // Force sl=vi for Vietnamese input so typos like "o tô" translate to "car" instead of Portuguese "I'm"!
-  const sl = looksVietnamese ? 'vi' : 'auto';
-  try {
-    const q = encodeURIComponent(cleaned);
-    const resp = await fetch(
-      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=en&dt=t&q=${q}`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(6000),
-      }
-    );
-    if (resp.ok) {
-      const data = await resp.json();
-      const out = (Array.isArray(data?.[0]) ? data[0] : []).map((x) => x?.[0] || '').join('').trim();
-      if (out && !CONVERSATIONAL_JUNK_RE.test(out)) return out;
-    }
-  } catch (_) {}
-  return cleaned;
+async function ensureCommCacheTable(db) {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS agent_comm_cache (
+      item_id TEXT PRIMARY KEY,
+      shop_id TEXT DEFAULT '',
+      commission_rate REAL DEFAULT 0,
+      seller_commission_rate REAL DEFAULT 0,
+      shopee_commission_rate REAL DEFAULT 0,
+      offer_link TEXT DEFAULT '',
+      updated_at BIGINT DEFAULT 0
+    )
+  `);
 }
 
-async function fetchGoogleSgSuggestions(seed) {
+async function loadCommCacheMap(db, ttlMs = COMM_CACHE_TTL_MS) {
+  const map = new Map();
+  const minTs = Date.now() - ttlMs;
   try {
-    const q = encodeURIComponent(String(seed || '').trim());
-    if (!q) return [];
-    const resp = await fetch(
-      `https://suggestqueries.google.com/complete/search?client=firefox&gl=sg&hl=en&q=${q}`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(4500),
-      }
+    await ensureCommCacheTable(db);
+    const rows = await db.all(
+      `SELECT item_id, shop_id, commission_rate, seller_commission_rate, shopee_commission_rate, offer_link, updated_at
+       FROM agent_comm_cache
+       WHERE updated_at > ?`,
+      [minTs]
     );
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    const list = Array.isArray(data?.[1]) ? data[1] : [];
-    return list
-      .map((s) => String(s || '').trim())
-      .filter(
-        (s) =>
-          s.length >= 4 &&
-          s.length <= 68 &&
-          /^[\x20-\x7E]+$/.test(s) &&
-          !SUGGEST_JUNK_RE.test(s) &&
-          !CONVERSATIONAL_JUNK_RE.test(s)
-      );
-  } catch (_) {
-    return [];
-  }
+    for (const r of rows) {
+      const id = String(r.item_id || '').trim();
+      if (!id) continue;
+      map.set(id, {
+        commission_rate: Number(r.commission_rate) || 0,
+        seller_commission_rate: Number(r.seller_commission_rate) || 0,
+        shopee_commission_rate: Number(r.shopee_commission_rate) || 0,
+        offer_link: String(r.offer_link || ''),
+        updated_at: Number(r.updated_at) || 0,
+      });
+    }
+  } catch (_) {}
+
+  // Warm-load recent checked products from main `products` table as bonus 0ms hits
+  try {
+    const prodRows = await db.all(
+      `SELECT item_id, commission_rate, seller_commission_rate, shopee_commission_rate, offer_link, commission_checked_at
+       FROM products
+       WHERE region = 'sg' AND commission_status IN ('ok', 'zero') AND COALESCE(commission_checked_at, 0) > ?`,
+      [minTs]
+    );
+    for (const r of prodRows) {
+      const id = String(r.item_id || '').trim();
+      if (!id || map.has(id)) continue;
+      map.set(id, {
+        commission_rate: Number(r.commission_rate) || 0,
+        seller_commission_rate: Number(r.seller_commission_rate) || 0,
+        shopee_commission_rate: Number(r.shopee_commission_rate) || 0,
+        offer_link: String(r.offer_link || ''),
+        updated_at: Number(r.commission_checked_at) || 0,
+      });
+    }
+  } catch (_) {}
+  return map;
+}
+
+async function saveCommCacheBatch(db, entries = []) {
+  if (!entries.length) return;
+  try {
+    await ensureCommCacheTable(db);
+    const now = Date.now();
+    const sql = `INSERT INTO agent_comm_cache (item_id, shop_id, commission_rate, seller_commission_rate, shopee_commission_rate, offer_link, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (item_id) DO UPDATE SET
+        shop_id = excluded.shop_id,
+        commission_rate = excluded.commission_rate,
+        seller_commission_rate = excluded.seller_commission_rate,
+        shopee_commission_rate = excluded.shopee_commission_rate,
+        offer_link = excluded.offer_link,
+        updated_at = excluded.updated_at`;
+    const run = async (tx) => {
+      for (const e of entries) {
+        if (!e || !e.item_id) continue;
+        await tx.run(sql, [
+          String(e.item_id),
+          String(e.shop_id || ''),
+          Number(e.commission_rate) || 0,
+          Number(e.seller_commission_rate) || 0,
+          Number(e.shopee_commission_rate) || 0,
+          String(e.offer_link || ''),
+          now,
+        ]);
+      }
+    };
+    if (typeof db.transaction === 'function') await db.transaction(run);
+    else await run(db);
+  } catch (_) {}
 }
 
 /**
- * Built-in Zero-Dependency Shopee SG Keyword Engine (automatic fallback when Muse2API is not installed/running).
- * Translates any Vietnamese niche to English, enriches with high-converting affiliate product seeds,
- * and pulls real Singapore buyer-intent autocomplete suggestions in parallel (~1.5s).
+ * Shared 4-slot concurrency coordinator for a single Viet69 Partner API Key (`MAX_CONCURRENT = 4`).
+ * Ensures Phase 2A (`search-products`) and Phase 2C (`check-commission`) saturate 100% of the 1 API Key
+ * without EVER triggering "vượt quá giới hạn 4 luồng". High-priority acquires let ready commission batches
+ * stream straight into Step 4 immediately while search batches keep filling the pipeline!
+ */
+export function createPartnerKeySemaphore(maxSlots = 4) {
+  const cap = Math.max(1, Math.min(4, Number(maxSlots) || 4));
+  let active = 0;
+  const highQ = [];
+  const lowQ = [];
+  const acquire = (highPriority = false) =>
+    new Promise((resolve) => {
+      if (active < cap) {
+        active++;
+        resolve();
+      } else if (highPriority) {
+        highQ.push(resolve);
+      } else {
+        lowQ.push(resolve);
+      }
+    });
+  const release = () => {
+    active = Math.max(0, active - 1);
+    const next = highQ.length ? highQ.shift() : lowQ.shift();
+    if (next) {
+      active++;
+      next();
+    }
+  };
+  return { acquire, release, getActive: () => active, cap };
+}
+
+/**
+ * Built-in Zero-Dependency Shopee SG Turbo Keyword Engine (powered by live `shopee.sg/api/v4/search/search_hint`).
  */
 async function generateSmartKeywordsFallback(niche, keywordCount, fallbackReason = '') {
-  const rawParts = String(niche || '')
-    .split(/[,;\r\n|]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const translatedFull = await translateNicheToEnglish(rawParts.join(', '));
-  const enParts = translatedFull
-    .split(/[,;\r\n|]+/)
-    .map((s) => s.trim().replace(/^["'`]+|["'`]+$/g, ''))
-    .filter((s) => s.length >= 2);
-
-  const keywords = [];
-  const seen = new Set();
-  const addKw = (raw) => {
-    const cleaned = String(raw || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
-    if (!cleaned || cleaned.length < 3 || cleaned.length > 72) return false;
-    if (CONVERSATIONAL_JUNK_RE.test(cleaned) || SUGGEST_JUNK_RE.test(cleaned)) return false;
-    if (seen.has(cleaned)) return false;
-    seen.add(cleaned);
-    keywords.push(cleaned);
-    return true;
-  };
-
-  // 1. Collect curated high-converting seeds matching each topic + translated phrases
-  const querySeeds = [];
-  const combinedText = `${niche} ${translatedFull}`;
-  for (const [re, boosts] of SG_NICHE_SEED_BOOST) {
-    if (re.test(combinedText)) {
-      for (const b of boosts) {
-        addKw(b);
-        querySeeds.push(b);
-      }
-    }
-  }
-  for (const part of enParts) {
-    if (/^[\x20-\x7E]+$/.test(part)) {
-      addKw(part);
-      querySeeds.push(part);
-    }
-  }
-
-  // 2. Pull live Singapore buyer-intent suggestions in parallel batches (cap ~18 queries so it finishes in ~1.2s)
-  const uniqueSeeds = [...new Set(querySeeds.map((s) => s.toLowerCase()))].slice(0, Math.min(24, Math.max(8, Math.ceil(keywordCount / 3))));
-  const CONC = 6;
-  let idx = 0;
-  async function suggestWorker() {
-    while (idx < uniqueSeeds.length && keywords.length < keywordCount) {
-      const s = uniqueSeeds[idx++];
-      const suggestions = await fetchGoogleSgSuggestions(s);
-      for (const sg of suggestions) {
-        if (keywords.length >= keywordCount) break;
-        addKw(sg);
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(CONC, uniqueSeeds.length) }, () => suggestWorker()));
-
-  // 3. If user requested many keywords (e.g., 50-100), expand cleanly with category-appropriate buyer modifiers
-  if (keywords.length < keywordCount) {
-    const basePool = [...enParts, ...uniqueSeeds].filter((s) => s.length >= 3 && s.split(/\s+/).length <= 3);
-    const activeMods = FASHION_NICHE_RE.test(combinedText) ? FASHION_BUYER_MODIFIERS : ECOM_BUYER_MODIFIERS;
-    for (const mod of activeMods) {
-      for (const base of basePool) {
-        if (keywords.length >= keywordCount) break;
-        const lowBase = base.toLowerCase();
-        const candidate = lowBase.includes(mod)
-          ? `${base} gift`
-          : /^for\s+/i.test(mod)
-          ? `${base} ${mod}`
-          : `${mod} ${base}`;
-        addKw(candidate);
-      }
-      if (keywords.length >= keywordCount) break;
-    }
-  }
-
-  if (!keywords.length) {
-    throw new Error(`Không thể tạo từ khóa cho ngách "${niche}". Hãy nhập chủ đề rõ hơn (VD: smart kitchen gadgets).`);
-  }
-  return {
-    keywords: keywords.slice(0, keywordCount),
-    model: 'builtin-sg-suggest',
-    base: 'local-builtin',
-    fallbackUsed: true,
-    fallbackReason,
-  };
+  return generateShopeeTurboKeywords(niche, keywordCount, { fallbackReason });
 }
 
 /**
  * Step 1: Call Muse2API (`/v1/chat/completions`) to generate clean English Shopee SG keywords.
- * Automatically falls back to the Built-in SG Smart Keyword Engine if Muse2API is not installed/offline.
+ * Automatically falls back to the Shopee SG Turbo Keyword Engine if Muse2API is offline/slow.
  */
 async function runStep1MuseKeywords(db, niche, keywordCount) {
   const cfg = await getMuseApiConfig(db);
@@ -977,6 +912,58 @@ async function runStep1MuseKeywords(db, niche, keywordCount) {
   } catch (err) {
     return generateSmartKeywordsFallback(niche, keywordCount, String(err?.message || err));
   }
+}
+
+/**
+ * Unified Step 1 dispatcher:
+ * - 'shopee_turbo' (default): ~0.5–2s live Shopee SG `search_hint` (0 Cookie, 0 Proxy, 100% buyer keywords)
+ * - 'muse': Muse AI with automatic fallback to Shopee SG Turbo
+ * - 'hybrid': Runs Shopee SG Turbo + Muse AI in parallel and merges unique keywords
+ */
+async function runStep1Keywords(db, niche, keywordCount, keywordSource = 'shopee_turbo') {
+  const mode = ['shopee_turbo', 'muse', 'hybrid'].includes(keywordSource) ? keywordSource : 'shopee_turbo';
+  if (mode === 'shopee_turbo') {
+    const res = await generateShopeeTurboKeywords(niche, keywordCount);
+    return { ...res, sourceMode: 'shopee_turbo' };
+  }
+  if (mode === 'muse') {
+    const res = await runStep1MuseKeywords(db, niche, keywordCount);
+    return { ...res, sourceMode: res.fallbackUsed ? 'shopee_turbo' : 'muse' };
+  }
+  // 'hybrid': run Shopee SG Turbo & Muse AI side by side
+  const half = Math.max(5, Math.ceil(keywordCount * 0.65));
+  const [shRes, museRes] = await Promise.all([
+    generateShopeeTurboKeywords(niche, keywordCount).catch(() => ({ keywords: [], elapsedMs: 0, shopeeHintCount: 0 })),
+    runStep1MuseKeywords(db, niche, half).catch(() => ({ keywords: [], fallbackUsed: true })),
+  ]);
+  const merged = [];
+  const seen = new Set();
+  const museClean = museRes && !museRes.fallbackUsed ? museRes.keywords || [] : [];
+  const shClean = shRes?.keywords || [];
+  // Interleave Shopee SG real hints + Muse AI creative terms
+  const maxLen = Math.max(shClean.length, museClean.length);
+  for (let i = 0; i < maxLen && merged.length < keywordCount; i++) {
+    for (const cand of [shClean[i], museClean[i]]) {
+      if (!cand) continue;
+      const low = cand.toLowerCase().trim();
+      if (!low || seen.has(low)) continue;
+      seen.add(low);
+      merged.push(cand.trim());
+      if (merged.length >= keywordCount) break;
+    }
+  }
+  if (!merged.length) {
+    return generateShopeeTurboKeywords(niche, keywordCount);
+  }
+  return {
+    keywords: merged,
+    model: museClean.length ? `hybrid (Shopee SG + ${museRes.model || 'Muse'})` : 'shopee-sg-search-hint-turbo',
+    base: 'hybrid',
+    fallbackUsed: false,
+    sourceMode: 'hybrid',
+    shopeeHintCount: shRes?.shopeeHintCount || 0,
+    elapsedMs: shRes?.elapsedMs || 0,
+  };
 }
 
 /**
@@ -1634,6 +1621,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   }
 
   const keywordCount = Math.max(1, Number(opts.keyword_count ?? opts.keywordCount ?? savedCfg.keywordCount) || 15);
+  const rawKwSource = String(opts.keyword_source ?? opts.keywordSource ?? savedCfg.keywordSource ?? 'shopee_turbo').trim();
+  const keywordSource = ['shopee_turbo', 'muse', 'hybrid'].includes(rawKwSource) ? rawKwSource : 'shopee_turbo';
+  const rawSortBy = String(opts.sort_by ?? opts.sortBy ?? savedCfg.sortBy ?? 'relevancy').trim();
+  const sortBy = ['relevancy', 'sales', 'ctime'].includes(rawSortBy) ? rawSortBy : 'relevancy';
   const rawMaxVidOpt = opts.max_videos ?? opts.maxVideos;
   const rawMaxVid =
     rawMaxVidOpt !== undefined && rawMaxVidOpt !== null && String(rawMaxVidOpt).trim() !== ''
@@ -1641,8 +1632,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       : Number(savedCfg.maxVideos ?? 0);
   // 0 (or empty) = UNLIMITED (export ALL qualified links without capping!)
   const maxVideos = Number.isFinite(rawMaxVid) && rawMaxVid > 0 ? Math.floor(rawMaxVid) : 0;
-  const explicitLimitPerKw = Number(opts.limit_per_keyword ?? opts.limitPerKeyword);
-  const limitPerKeyword = Number.isFinite(explicitLimitPerKw) && explicitLimitPerKw > 0 ? explicitLimitPerKw : 0;
+  const hasExplicitLimit = opts.limit_per_keyword !== undefined || opts.limitPerKeyword !== undefined;
+  const rawLimitPerKw = hasExplicitLimit
+    ? Number(opts.limit_per_keyword ?? opts.limitPerKeyword)
+    : Number(savedCfg.limitPerKeyword ?? 300);
+  // 0 = Max (up to 5,000 SP/keyword); default Turbo sweet spot = 300 SP/keyword
+  const limitPerKeyword = Number.isFinite(rawLimitPerKw) && rawLimitPerKw > 0 ? Math.floor(rawLimitPerKw) : 0;
   const minUsd = Math.max(0, Number(opts.min_usd ?? opts.minUsd ?? savedCfg.minUsd) || 1.0);
   const usdToSgd = Math.max(0.1, Number(opts.usd_to_sgd ?? opts.usdToSgd ?? savedCfg.usdToSgd) || 1.35);
   const rawMinP = opts.min_price_sgd ?? opts.minPriceSgd;
@@ -1700,7 +1695,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const runConfigSnapshot = {
     niche: niche || savedCfg.niche,
     keywordCount,
+    keywordSource,
     limitPerKeyword,
+    sortBy,
     minUsd,
     usdToSgd,
     minPriceSgd,
@@ -1729,6 +1726,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
   const runId = resumeCp?.runId || 'agent_' + crypto.randomUUID().slice(0, 8);
   const presetInfo = SPEED_PRESET_THREADS[speedPreset] || SPEED_PRESET_THREADS.turbo;
+  const step1Name =
+    keywordSource === 'muse'
+      ? 'Tìm từ khóa (Muse AI)'
+      : keywordSource === 'hybrid'
+      ? 'Tìm từ khóa (Shopee + Muse)'
+      : 'Tìm từ khóa (Shopee SG Turbo)';
   const agentRun = {
     runId,
     status: 'running',
@@ -1736,13 +1739,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     niche: niche || manualKeywords.join(', ') || resumeKeywords.join(', '),
     currentStep: 1,
     steps: [
-      { num: 1, name: 'Tìm từ khóa (Muse API)', status: 'pending', detail: '' },
+      { num: 1, name: step1Name, status: 'pending', detail: '' },
       { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '' },
       { num: 3, name: `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)`, status: 'pending', detail: '' },
       { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '' },
       { num: 5, name: `Xuất Excel Video AI (sheet "${sheetName}")`, status: 'pending', detail: '' },
     ],
     keywords: [],
+    keywordSource,
+    preFilteredSavedCount: 0,
+    commCacheHits: 0,
     rawCount: 0,
     qualifiedCount: 0,
     assetsOkCount: 0,
@@ -1801,38 +1807,46 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
     try {
       // ---------------------------------------------------------------------
-      // BƯỚC 1: TÌM TỪ KHÓA BẰNG MUSE API (hoặc khôi phục ngay từ Checkpoint)
+      // BƯỚC 1: CÀO TỪ KHÓA TURBO (Shopee SG search_hint / Muse AI / Lai)
       // ---------------------------------------------------------------------
       setStepStatus(
         1,
         'running',
-        resumeCp ? 'Đang khôi phục từ khóa & tiến độ từ Checkpoint...' : `Đang gọi Muse API tìm ${keywordCount} từ khóa...`
+        resumeCp
+          ? 'Đang khôi phục từ khóa & tiến độ từ Checkpoint...'
+          : keywordSource === 'muse'
+          ? `Đang gọi Muse AI tìm ${keywordCount} từ khóa...`
+          : keywordSource === 'hybrid'
+          ? `Đang cào song song Shopee SG + Muse AI (${keywordCount} từ khóa)...`
+          : `Đang cào ${keywordCount} từ khóa thật Shopee SG Turbo...`
       );
-      const [s1OrManual, resCfg, assetCache] = await Promise.all([
+      const [s1OrManual, resCfg, assetCache, commCache] = await Promise.all([
         resumeCp && resumeKeywords.length
           ? Promise.resolve({ keywords: resumeKeywords, model: 'checkpoint' })
           : manualKeywords.length
           ? Promise.resolve({ keywords: manualKeywords, model: 'manual' })
           : directMultiLineRaw.length >= 2
           ? resolveDirectMultiLineKeywords(directMultiLineRaw)
-          : runStep1MuseKeywords(db, niche, keywordCount),
+          : runStep1Keywords(db, niche, keywordCount, keywordSource),
         getScraperResources(db),
         useAssetCache ? loadAssetCacheMap(db, wsPaths.key) : Promise.resolve(new Map()),
+        loadCommCacheMap(db),
       ]);
 
       const keywords = s1OrManual.keywords;
       const isMultiLineDirect = Boolean(s1OrManual.multiLineDirect);
       agentRun.keywords = keywords;
+      const s1MsLabel = s1OrManual.elapsedMs ? ` trong ${(s1OrManual.elapsedMs / 1000).toFixed(2)}s` : '';
       logAgent(
         resumeCp && resumeKeywords.length
-          ? `♻️ Bước 1 khôi phục ${keywords.length} từ khóa từ phiên dở (không cần gọi lại Muse).`
+          ? `♻️ Bước 1 khôi phục ${keywords.length} từ khóa từ phiên dở.`
           : manualKeywords.length
           ? `✓ Bước 1 dùng ${keywords.length} từ khóa chỉ định sẵn.`
           : isMultiLineDirect
           ? `⚡ Bước 1 nhận ${keywords.length} dòng từ khóa trực tiếp (mỗi từ khóa chạy 1 luồng riêng) → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
-          : s1OrManual.fallbackUsed
-          ? `⚡ Bước 1 xong (Bộ sinh từ khóa Shopee SG tích hợp — không cần Muse2API): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
-          : `✓ Bước 1 xong (Muse API ${s1OrManual.model}): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`,
+          : s1OrManual.sourceMode === 'shopee_turbo' || s1OrManual.fallbackUsed
+          ? `⚡ Bước 1 xong (Shopee SG Turbo${s1MsLabel} · 0 Cookie): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`
+          : `✓ Bước 1 xong (${s1OrManual.model}${s1MsLabel}): ${keywords.length} từ khóa → ${keywords.slice(0, 6).join(', ')}${keywords.length > 6 ? '...' : ''}`,
         'ok'
       );
       setStepStatus(
@@ -1840,7 +1854,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         'done',
         isMultiLineDirect
           ? `${keywords.length} dòng từ khóa (1 luồng/từ khóa)`
-          : `${keywords.length} từ khóa${s1OrManual.fallbackUsed ? ' (Tích hợp sẵn)' : ''}`
+          : `${keywords.length} từ khóa${s1MsLabel ? ` (${(s1OrManual.elapsedMs / 1000).toFixed(1)}s)` : ''}`
       );
       if (agentRun.stopRequested) throw new Error('Đã dừng theo yêu cầu người dùng.');
 
@@ -1852,7 +1866,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       // Respect Viet69 Partner API hard limit (<=4 concurrent requests per API key); Open API scales up to 10!
       const kwConcurrency = isMultiLineDirect
         ? engineUsed === 'partner_api'
-          ? Math.min(4, keywords.length)
+          ? Math.min(4, Math.max(1, crawlCookies.length), keywords.length)
           : Math.min(keywords.length, Math.max(enginePlan.kwConcurrency, Math.min(keywords.length, 10)))
         : enginePlan.kwConcurrency;
       const imgConcurrency = customImgConcurrency || enginePlan.imgConcurrency;
@@ -1866,14 +1880,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       agentRun.imgConcurrency = imgConcurrency;
       agentRun.cookieCount = crawlCookies.length;
 
-      const partnerMaxProducts =
-        limitPerKeyword > 0
-          ? limitPerKeyword
-          : crawlCookies.length >= 3
-          ? 'max'
-          : crawlCookies.length === 2
-          ? 300
-          : 150;
+      const partnerMaxProducts = limitPerKeyword > 0 ? limitPerKeyword : 'max';
 
       const processedFileIds = allowDuplicates ? new Set() : loadProcessedIdsFile(wsPaths.processedFile);
       const dbExportedIds = new Set();
@@ -2439,116 +2446,453 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       }
       step4PromiseRef = Promise.all(step4Promises);
 
-      // ---- STEP 2 + STEP 3 STREAMING PRODUCERS (with Per-Cookie 418 Quarantine) ----
-      const kwQueue = keywordsToCrawl.map((kw, idx) => ({ kw, idx, retries: 0 }));
+      // ---- STEP 2 + STEP 3 STREAMING PRODUCERS ----
+      // For `partner_api`: 3-Phase Turbo Split Pipeline (Phase 2A Multi-Keyword Fast Search -> Phase 2B 0ms Pre-Filter + 24h SQLite Comm Cache -> Phase 2C Large-Batch check-commission)
+      // coordinated by a single shared PartnerKeySemaphore(<=4) so 1 API Key runs at 100% saturation with ZERO 4-thread limit errors & ZERO 524 timeouts!
       const deadCrawlCookies = new Set();
-      let inFlightKwCount = 0;
-      const runKwWorker = async (workerIdx) => {
-        while (!agentRun.stopRequested && !stopProducingEarly) {
-          if (engineUsed === 'partner_api') {
-            const aliveNow = crawlCookies.filter((c) => !deadCrawlCookies.has(c));
-            if (aliveNow.length === 0) break;
-            // Gracefully retire surplus workers when dead cookies are quarantined so surviving cookies stay safe!
-            if (workerIdx >= aliveNow.length) break;
-          }
-          const task = kwQueue.shift();
-          if (!task) {
-            // Wait briefly if another worker is still in flight (it may hit 418 and re-queue its keyword for us!)
-            if (inFlightKwCount > 0) {
-              await sleepInterruptible(150, () => agentRun.stopRequested);
+      let preFilteredSavedCount = 0;
+      let commCacheHits = 0;
+      let rawSearchLinksCount = 0;
+      const pendingCommCacheWrites = [];
+
+      const flushPendingCommCache = async () => {
+        if (!pendingCommCacheWrites.length) return;
+        const slice = pendingCommCacheWrites.splice(0, pendingCommCacheWrites.length);
+        await saveCommCacheBatch(db, slice).catch(() => {});
+      };
+
+      const emitQualifiedOrSkip = (p, sourceKw = '') => {
+        const price = Number(p.price) || 0;
+        const rate = Number(p.commission_rate) || 0;
+        const commSgd =
+          Number(p.commission_money) > 0
+            ? Number(p.commission_money)
+            : price > 0 && rate > 0
+            ? Math.round(price * (rate / 100) * 100) / 100
+            : 0;
+        if (commSgd <= minSgd) {
+          skippedLow++;
+          return false;
+        }
+        qualifiedCount++;
+        assetQueue.push({
+          ...p,
+          keyword: p.keyword || sourceKw || '',
+          commission_money: Math.round(commSgd * 100) / 100,
+          commission_usd: Math.round((commSgd / usdToSgd) * 100) / 100,
+        });
+        return true;
+      };
+
+      const activeKwWorkers = Math.min(kwConcurrency, keywordsToCrawl.length);
+
+      if (engineUsed === 'partner_api' && keywordsToCrawl.length > 0) {
+        const keyCap = Math.min(4, Math.max(1, crawlCookies.length));
+        const partnerSem = createPartnerKeySemaphore(keyCap);
+        const kwBatchSize =
+          partnerMaxProducts === 'max' || Number(partnerMaxProducts) >= 500
+            ? 1
+            : Number(partnerMaxProducts) >= 200
+            ? 2
+            : 3;
+        const COMM_BATCH_SIZE = 90;
+        // Conservative mathematical floor: even at 45% commission, items priced below minSgd/0.45 cannot pass Step 3!
+        const minFeasiblePriceSgd = minSgd > 0 ? Math.round((minSgd / 0.45) * 100) / 100 : 0;
+
+        const searchBatchQueue = [];
+        for (let idx = 0; idx < keywordsToCrawl.length; idx += kwBatchSize) {
+          searchBatchQueue.push({
+            kws: keywordsToCrawl.slice(idx, idx + kwBatchSize),
+            retries: 0,
+          });
+        }
+
+        const commPendingQueue = [];
+        let oldestCommQueuedAt = 0;
+        let searchPhaseDone = false;
+        let inFlightSearchCount = 0;
+        let commCheckedTotal = 0;
+        let commWaiters = [];
+
+        const notifyCommWorkers = () => {
+          if (!commWaiters.length) return;
+          const list = commWaiters;
+          commWaiters = [];
+          for (const resolve of list) resolve();
+        };
+        const waitForCommQueue = (timeoutMs = 1500) =>
+          new Promise((resolve) => {
+            if (commPendingQueue.length >= COMM_BATCH_SIZE || searchPhaseDone || agentRun.stopRequested || stopProducingEarly) {
+              return resolve();
+            }
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(tm);
+              resolve();
+            };
+            const tm = setTimeout(finish, timeoutMs);
+            commWaiters.push(finish);
+          });
+
+        const updateTurboStep2And3Cards = () => {
+          agentRun.rawCount = rawCount;
+          agentRun.preFilteredSavedCount = preFilteredSavedCount;
+          agentRun.commCacheHits = commCacheHits;
+          agentRun.qualifiedCount = maxVideos > 0 ? Math.min(maxVideos, qualifiedCount) : qualifiedCount;
+          const savedPart = preFilteredSavedCount > 0 ? ` · cắt ${preFilteredSavedCount} rác trước HH` : '';
+          const cachePart = commCacheHits > 0 ? ` · ${commCacheHits} cache HH` : '';
+          setStepStatus(
+            2,
+            'running',
+            `${kwDoneCount}/${keywords.length} từ khóa · ${rawSearchLinksCount} link${savedPart}${cachePart}`
+          );
+          setStepStatus(
+            3,
+            'running',
+            `${qualifiedCount} SP đạt > $${minUsd} USD (đã check HH: ${commCheckedTotal + commCacheHits} · đẩy sang B4)`
+          );
+        };
+
+        logAgent(
+          `🔥 Chế độ Cào Link Sản Phẩm Turbo 3 Pha (1 Key · Semaphore ${keyCap} khe): Pha 2A gom ${kwBatchSize} từ khóa/lô (${partnerMaxProducts === 'max' ? 'Max' : partnerMaxProducts} SP/từ khóa · sort=${sortBy}) → Pha 2B tiền lọc 0ms (giá sàn S$${minFeasiblePriceSgd.toFixed(2)} + Cache HH 24h sẵn ${commCache.size.toLocaleString()} SP) → Pha 2C batch Check HH ${COMM_BATCH_SIZE} SP/lô.`,
+          'info'
+        );
+
+        // ---- PHASE 2C WORKERS: Large-Batch check-commission (high-priority slots on shared 4-slot semaphore) ----
+        const runCommBatchWorker = async (commWorkerIdx) => {
+          while (!agentRun.stopRequested && !stopProducingEarly) {
+            const enoughFull = commPendingQueue.length >= COMM_BATCH_SIZE;
+            const enoughEarly =
+              commPendingQueue.length >= 30 && oldestCommQueuedAt > 0 && Date.now() - oldestCommQueuedAt >= 2500;
+            const drainTail = searchPhaseDone && commPendingQueue.length > 0;
+
+            if (!enoughFull && !enoughEarly && !drainTail) {
+              if (searchPhaseDone) break;
+              await waitForCommQueue(1200);
               continue;
             }
-            break;
-          }
-          const { kw, idx: i, retries } = task;
-          const displayNum = doneKeywords.size + 1;
-          logAgent(`  [B2 ${displayNum}/${keywords.length}] Cào "${kw}" (${engineUsed}, luồng #${workerIdx + 1})...`, 'info');
-          let items = [];
-          let netFailed = false;
-          let hit418Gate = false;
-          inFlightKwCount++;
-          try {
-            items = await fetchOneKeywordProducts({
-              engineUsed,
-              resCfg,
-              crawlCookies,
-              rawAffCookies,
-              deadCrawlCookies,
-              kw,
-              kwIdx: i,
-              workerIdx,
-              partnerMaxProducts,
-              agentRun,
-              logAgent,
-            });
-            consecutive418Count = 0;
-          } catch (err) {
-            const msg = String(err?.message || err);
-            netFailed = NETWORK_DROP_RE.test(msg);
-            hit418Gate = /gate\s*418|http\s*418|418\s+ở\s+sg|90309999|captcha/i.test(msg);
-            if (hit418Gate) {
-              const failedSlice = Array.isArray(err?.usedCookies) ? err.usedCookies : [];
-              for (const fc of failedSlice) deadCrawlCookies.add(fc);
-              const failedIds = failedSlice.map((fc) => extractSpcUFromCookieLine(fc)).join(', ');
-              const remainingAlive =
-                engineUsed === 'partner_api'
-                  ? crawlCookies.filter((c) => !deadCrawlCookies.has(c))
-                  : [];
 
-              if (engineUsed === 'partner_api' && remainingAlive.length > 0) {
-                if (retries < Math.max(2, crawlCookies.length)) {
-                  kwQueue.push({ kw, idx: i, retries: retries + 1 });
+            const batch = commPendingQueue.splice(0, Math.min(COMM_BATCH_SIZE, commPendingQueue.length));
+            if (!batch.length) continue;
+            if (!commPendingQueue.length) oldestCommQueuedAt = 0;
+
+            const commCookiePool = rawAffCookies.length
+              ? rawAffCookies
+              : crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+            if (!commCookiePool.length) {
+              // Put batch back so remaining keywords can be preserved in checkpoint
+              commPendingQueue.unshift(...batch);
+              break;
+            }
+            const effCommWorkers = Math.min(keyCap, commCookiePool.length);
+            const commSlice = partitionCookiesForWorker(commCookiePool, commWorkerIdx, effCommWorkers);
+            const priceByItemId = new Map(batch.map((p) => [String(p.item_id), Number(p.price) || 0]));
+
+            let commRes = null;
+            let commErr = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              if (agentRun.stopRequested || stopProducingEarly) break;
+              await partnerSem.acquire(true);
+              try {
+                commRes = await partnerCheckCommission({
+                  apiKey: resCfg._rawPartnerKey,
+                  baseUrl: resCfg.partnerApi.baseUrl,
+                  country: 'sg',
+                  items: batch.map((p) => ({ shop_id: p.shop_id, item_id: p.item_id })),
+                  cookies: commSlice,
+                  priceByItemId,
+                });
+                commErr = null;
+                break;
+              } catch (e) {
+                commErr = e;
+                const msg = String(e?.message || e);
+                if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
+                  await sleepInterruptible(5500, () => agentRun.stopRequested);
+                  continue;
                 }
-                logAgent(
-                  `  🛡️ Nick [${failedIds || `#${workerIdx + 1}`}] dính 418 khi tìm "${kw}" → tự cách ly nick chết, chuyển "${kw}" sang ${remainingAlive.length}/${crawlCookies.length} nick sống còn lại!`,
-                  'warn'
-                );
-                if (workerIdx >= remainingAlive.length) break;
-                await sleepInterruptible(1200, () => agentRun.stopRequested);
-                continue;
+                break;
+              } finally {
+                partnerSem.release();
               }
+            }
 
-              consecutive418Count++;
-              const max418BeforePause = engineUsed === 'partner_api' ? 1 : 2;
-              logAgent(
-                `  ⚠️ Lỗi khi tìm "${kw}": ${msg} (giữ lại trong checkpoint · hết nick sống ${deadCrawlCookies.size}/${crawlCookies.length})`,
-                'warn'
-              );
-              if (consecutive418Count >= max418BeforePause && !pausedReason) {
-                pausedReason = 'shopee_418';
-                agentRun.stopRequested = true;
-                stopProducingEarly = true;
-                logAgent(
-                  '🛑 Tất cả Cookie|Proxy trong bể đều dính Shopee SG gate 418 → tự động tạm dừng & lưu Checkpoint! Hãy nạp Cookie sạch có AC_CERT_D (cùng Proxy) rồi bấm "▶ Tiếp tục cào nốt".',
-                  'err'
-                );
+            if (commErr) {
+              const msg = String(commErr?.message || commErr);
+              const is418 = /gate\s*418|http\s*418|418\s+ở\s+sg|90309999|captcha/i.test(msg);
+              if (is418 && !rawAffCookies.length) {
+                for (const fc of commSlice) deadCrawlCookies.add(fc);
+                const remAlive = crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+                if (remAlive.length > 0) {
+                  commPendingQueue.push(...batch);
+                  notifyCommWorkers();
+                  logAgent(
+                    `  🛡️ [Pha 2C] Nick [${commSlice.map((c) => extractSpcUFromCookieLine(c)).join(', ')}] dính 418 khi check HH → cách ly, chuyển lô ${batch.length} SP sang ${remAlive.length} nick sống!`,
+                    'warn'
+                  );
+                  continue;
+                }
+                // All cookies dead -> roll back unfinished batch keywords into checkpoint & pause
+                for (const p of batch) {
+                  if (p.keyword) doneKeywords.delete(p.keyword);
+                }
+                kwDoneCount = doneKeywords.size;
+                if (!pausedReason) {
+                  pausedReason = 'shopee_418';
+                  agentRun.stopRequested = true;
+                  stopProducingEarly = true;
+                  logAgent(
+                    '🛑 Tất cả Cookie|Proxy trong bể đều dính Shopee SG gate 418 ở Pha 2C → tự động tạm dừng & lưu Checkpoint!',
+                    'err'
+                  );
+                }
                 break;
               }
+              logAgent(`  ⚠️ [Pha 2C] Lỗi check HH lô ${batch.length} SP: ${msg}`, 'warn');
               continue;
-            } else {
-              logAgent(`  ⚠️ Lỗi khi tìm "${kw}": ${msg} (${netFailed ? 'giữ lại trong checkpoint để chạy lại' : 'tiếp tục từ khóa kế'})`, 'warn');
-              if (netFailed) continue;
             }
-          } finally {
-            inFlightKwCount = Math.max(0, inFlightKwCount - 1);
-          }
 
-          if (!agentRun.stopRequested && !netFailed && !hit418Gate) {
-            doneKeywords.add(kw);
-          }
-          kwDoneCount = doneKeywords.size;
+            if (!commRes) continue;
+            const rMap = commRes.resultMap || new Map();
+            let batchWithComm = 0;
+            let batchQualified = 0;
+            const cacheEntries = [];
 
-          let kwAddedQual = 0;
-          if (items.length > 0) {
-            if (pushToKho) rawProductsForKho.push({ kw, items });
-            for (const p of items) {
+            for (const p of batch) {
+              const id = String(p.item_id);
+              const hit = rMap.get(id);
+              const rate = Number(hit?.commission_rate || 0);
+              const sellerRate = Number(hit?.seller_commission_rate || 0);
+              const shopeeRate = Number(hit?.shopee_commission_rate || 0);
+              const offerLink = String(hit?.offer_link || p.offer_link || '');
+              const price = Number(p.price) || Number(hit?.price) || 0;
+              const commMoney =
+                Number(hit?.commission_money) > 0
+                  ? Number(hit.commission_money)
+                  : price > 0 && rate > 0
+                  ? Math.round(price * (rate / 100) * 100) / 100
+                  : 0;
+
+              commCheckedTotal++;
+              const cacheObj = {
+                item_id: id,
+                shop_id: p.shop_id || hit?.shop_id || '',
+                commission_rate: rate,
+                seller_commission_rate: sellerRate,
+                shopee_commission_rate: shopeeRate,
+                offer_link: offerLink,
+                updated_at: Date.now(),
+              };
+              commCache.set(id, cacheObj);
+              cacheEntries.push(cacheObj);
+
+              if (rate > 0) {
+                batchWithComm++;
+                rawCount++;
+                const merged = {
+                  ...p,
+                  price,
+                  shop_name: p.shop_name || hit?.shop_name || '',
+                  commission_rate: rate,
+                  seller_commission_rate: sellerRate,
+                  shopee_commission_rate: shopeeRate,
+                  commission_money: commMoney,
+                  commission_status: 'ok',
+                  offer_link: offerLink,
+                };
+                if (emitQualifiedOrSkip(merged, p.keyword)) {
+                  batchQualified++;
+                }
+              } else {
+                skippedLow++;
+              }
+            }
+
+            if (cacheEntries.length) {
+              pendingCommCacheWrites.push(...cacheEntries);
+              if (pendingCommCacheWrites.length >= 120) {
+                flushPendingCommCache().catch(() => {});
+              }
+            }
+            if (batchQualified > 0) {
+              notifyAssetWorkers();
+            }
+            maybeSaveCheckpoint(true);
+            updateTurboStep2And3Cards();
+
+            logAgent(
+              `  💰 [Pha 2C] Check HH lô ${batch.length} SP sạch → ${batchWithComm} có HH · +${batchQualified} đạt > $${minUsd} USD (đẩy thẳng sang B4)`,
+              'ok'
+            );
+
+            if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
+              stopProducingEarly = true;
+              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              break;
+            }
+          }
+        };
+
+        // ---- PHASE 2A + 2B WORKERS: Multi-Keyword Fast Search (checkCommission: false) + 0ms RAM Pre-Filter ----
+        const runSearchBatchWorker = async (workerIdx) => {
+          while (!agentRun.stopRequested && !stopProducingEarly) {
+            const aliveNow = crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+            if (aliveNow.length === 0) break;
+            if (workerIdx >= aliveNow.length) break;
+
+            const task = searchBatchQueue.shift();
+            if (!task) {
+              if (inFlightSearchCount > 0) {
+                await sleepInterruptible(150, () => agentRun.stopRequested);
+                continue;
+              }
+              break;
+            }
+
+            const { kws: batchKws, retries } = task;
+            const effSearchWorkers = Math.min(keyCap, aliveNow.length);
+            const workerCookies = partitionCookiesForWorker(aliveNow, workerIdx, effSearchWorkers);
+            const kwLabel = batchKws.length > 1 ? `${batchKws.length} từ khóa (${batchKws.join(', ')})` : `"${batchKws[0]}"`;
+            logAgent(`  [Pha 2A · luồng #${workerIdx + 1}] Quét nhanh ${kwLabel}...`, 'info');
+
+            let searchItems = [];
+            let netFailed = false;
+            let hit418Gate = false;
+            inFlightSearchCount++;
+            try {
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                if (agentRun.stopRequested || stopProducingEarly) break;
+                await partnerSem.acquire(false);
+                try {
+                  const sRes = await partnerSearchProducts({
+                    apiKey: resCfg._rawPartnerKey,
+                    baseUrl: resCfg.partnerApi.baseUrl,
+                    country: 'sg',
+                    keywords: batchKws,
+                    cookies: workerCookies,
+                    maxProducts: partnerMaxProducts,
+                    sortBy,
+                    checkCommission: false,
+                    onlyWithCommission: false,
+                  });
+                  searchItems = sRes.items || [];
+                  consecutive418Count = 0;
+                  break;
+                } catch (kwErr) {
+                  kwErr.usedCookies = workerCookies;
+                  const msg = String(kwErr?.message || '');
+                  if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
+                    logAgent(`  ⏳ [Pha 2A] Chạm trần luồng API Key → chờ 5.5s tự chạy lại (lần ${attempt}/2)...`, 'warn');
+                    await sleepInterruptible(5500, () => agentRun.stopRequested);
+                    continue;
+                  }
+                  if ((kwErr.isGatewayTimeout || /524|504|abort|timeout/i.test(msg)) && attempt < 3) {
+                    if (batchKws.length > 1) {
+                      logAgent(`  ⚠️ [Pha 2A] Lô ${batchKws.length} từ khóa quá 100s → tự tách lẻ từng từ khóa chạy lại!`, 'warn');
+                      for (const singleKw of batchKws) {
+                        searchBatchQueue.push({ kws: [singleKw], retries: retries + 1 });
+                      }
+                      searchItems = null; // signal split
+                      break;
+                    }
+                    logAgent(`  ⚠️ [Pha 2A] "${batchKws[0]}" vượt 100s Cloudflare → tự hạ về 150 SP và cào lại...`, 'warn');
+                    const retryRes = await partnerSearchProducts({
+                      apiKey: resCfg._rawPartnerKey,
+                      baseUrl: resCfg.partnerApi.baseUrl,
+                      country: 'sg',
+                      keywords: batchKws,
+                      cookies: workerCookies,
+                      maxProducts: 150,
+                      sortBy,
+                      checkCommission: false,
+                      onlyWithCommission: false,
+                    });
+                    searchItems = retryRes.items || [];
+                    break;
+                  }
+                  throw kwErr;
+                } finally {
+                  partnerSem.release();
+                }
+              }
+            } catch (err) {
+              const msg = String(err?.message || err);
+              netFailed = NETWORK_DROP_RE.test(msg);
+              hit418Gate = /gate\s*418|http\s*418|418\s+ở\s+sg|90309999|captcha/i.test(msg);
+              if (hit418Gate) {
+                const failedSlice = Array.isArray(err?.usedCookies) ? err.usedCookies : workerCookies;
+                for (const fc of failedSlice) deadCrawlCookies.add(fc);
+                const failedIds = failedSlice.map((fc) => extractSpcUFromCookieLine(fc)).join(', ');
+                const remainingAlive = crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+                if (remainingAlive.length > 0) {
+                  if (retries < Math.max(2, crawlCookies.length)) {
+                    searchBatchQueue.push({ kws: batchKws, retries: retries + 1 });
+                  }
+                  logAgent(
+                    `  🛡️ [Pha 2A] Nick [${failedIds || `#${workerIdx + 1}`}] dính 418 → tự cách ly nick chết, chuyển ${kwLabel} sang ${remainingAlive.length}/${crawlCookies.length} nick sống còn lại!`,
+                    'warn'
+                  );
+                  if (workerIdx >= remainingAlive.length) break;
+                  await sleepInterruptible(1200, () => agentRun.stopRequested);
+                  continue;
+                }
+                consecutive418Count++;
+                logAgent(
+                  `  ⚠️ Lỗi khi tìm ${kwLabel}: ${msg} (giữ lại trong checkpoint · hết nick sống ${deadCrawlCookies.size}/${crawlCookies.length})`,
+                  'warn'
+                );
+                if (!pausedReason) {
+                  pausedReason = 'shopee_418';
+                  agentRun.stopRequested = true;
+                  stopProducingEarly = true;
+                  logAgent(
+                    '🛑 Tất cả Cookie|Proxy trong bể đều dính Shopee SG gate 418 → tự động tạm dừng & lưu Checkpoint! Hãy nạp Cookie sạch có AC_CERT_D (cùng Proxy) rồi bấm "▶ Tiếp tục cào nốt".',
+                    'err'
+                  );
+                  break;
+                }
+                continue;
+              } else {
+                logAgent(`  ⚠️ [Pha 2A] Lỗi ${kwLabel}: ${msg} (${netFailed ? 'giữ lại trong checkpoint' : 'tiếp tục lô kế'})`, 'warn');
+                if (netFailed) continue;
+              }
+            } finally {
+              inFlightSearchCount = Math.max(0, inFlightSearchCount - 1);
+            }
+
+            if (searchItems === null) continue; // split batch already re-queued
+
+            if (!agentRun.stopRequested && !netFailed && !hit418Gate) {
+              for (const k of batchKws) doneKeywords.add(k);
+            }
+            kwDoneCount = doneKeywords.size;
+
+            // ---- PHASE 2B: 0ms In-RAM Pre-Filter + 24h SQLite Commission Cache Lookup ----
+            let batchRaw = 0;
+            let batchPreFiltered = 0;
+            let batchCacheHits = 0;
+            let batchCacheQualified = 0;
+            let batchQueuedForComm = 0;
+
+            for (const p of searchItems) {
               const itemId = String(p.item_id || '').trim();
-              if (!itemId || seenItemIds.has(itemId)) continue;
+              if (!itemId) continue;
+              batchRaw++;
+              rawSearchLinksCount++;
+              if (seenItemIds.has(itemId)) {
+                skippedDup++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
+                continue;
+              }
               seenItemIds.add(itemId);
-              rawCount++;
 
               if (!allowDuplicates && (processedFileIds.has(itemId) || dbExportedIds.has(itemId))) {
                 skippedDup++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
                 continue;
               }
               const name = String(p.name || '');
@@ -2556,64 +2900,219 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               const sold30d = Number(p.sold_30d) || 0;
               if (GIFT_FAKE_REGEX.test(name) || (price >= 980 && sold30d === 0)) {
                 skippedGift++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
                 continue;
               }
               if (blacklistMatchers.length && matchBlacklistTerm(`${name} ${p.shop_name || ''}`, blacklistMatchers)) {
                 skippedBlacklist++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
                 continue;
               }
               if ((minPriceSgd > 0 && price < minPriceSgd) || (maxPriceSgd > 0 && price > maxPriceSgd)) {
                 skippedPrice++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
                 continue;
               }
-              const rate = Number(p.commission_rate) || 0;
-              const commSgd =
-                Number(p.commission_money) > 0
-                  ? Number(p.commission_money)
-                  : price > 0 && rate > 0
-                  ? Math.round(price * (rate / 100) * 100) / 100
-                  : 0;
-              if (commSgd <= minSgd) {
+              if (minFeasiblePriceSgd > 0 && price > 0 && price < minFeasiblePriceSgd) {
                 skippedLow++;
+                preFilteredSavedCount++;
+                batchPreFiltered++;
                 continue;
               }
 
-              qualifiedCount++;
-              kwAddedQual++;
-              assetQueue.push({
-                ...p,
-                keyword: kw,
-                commission_money: Math.round(commSgd * 100) / 100,
-                commission_usd: Math.round((commSgd / usdToSgd) * 100) / 100,
-              });
+              const kwTag = p.keyword || batchKws[0] || '';
+              // Instant 0ms 24h SQLite Commission Cache hit!
+              const cachedComm = commCache.get(itemId);
+              if (cachedComm) {
+                commCacheHits++;
+                batchCacheHits++;
+                const rate = Number(cachedComm.commission_rate) || 0;
+                if (rate > 0) {
+                  rawCount++;
+                  const commMoney = price > 0 ? Math.round(price * (rate / 100) * 100) / 100 : 0;
+                  const merged = {
+                    ...p,
+                    keyword: kwTag,
+                    commission_rate: rate,
+                    seller_commission_rate: Number(cachedComm.seller_commission_rate) || 0,
+                    shopee_commission_rate: Number(cachedComm.shopee_commission_rate) || 0,
+                    commission_money: commMoney,
+                    commission_status: 'ok',
+                    offer_link: cachedComm.offer_link || p.offer_link || '',
+                  };
+                  if (emitQualifiedOrSkip(merged, kwTag)) {
+                    batchCacheQualified++;
+                  }
+                } else {
+                  skippedLow++;
+                }
+                continue;
+              }
+
+              // Clean uncached item -> enqueue for Phase 2C batch check-commission
+              if (!commPendingQueue.length) oldestCommQueuedAt = Date.now();
+              commPendingQueue.push({ ...p, keyword: kwTag });
+              batchQueuedForComm++;
+            }
+
+            if (batchCacheQualified > 0) notifyAssetWorkers();
+            if (batchQueuedForComm > 0) notifyCommWorkers();
+            updateTurboStep2And3Cards();
+
+            const savedPct = batchRaw > 0 ? Math.round(((batchPreFiltered + batchCacheHits) / batchRaw) * 100) : 0;
+            logAgent(
+              `  ⚡ [Pha 2A+2B ${kwDoneCount}/${keywords.length}] ${kwLabel} → +${batchRaw} link thô · cắt ${batchPreFiltered} rác${batchCacheHits ? ` + ${batchCacheHits} cache HH` : ''} (-${savedPct}% tải HH) → gửi ${batchQueuedForComm} SP sạch check HH`,
+              'info'
+            );
+
+            if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
+              stopProducingEarly = true;
+              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              break;
             }
           }
+        };
 
-          agentRun.rawCount = rawCount;
-          agentRun.qualifiedCount = maxVideos > 0 ? Math.min(maxVideos, qualifiedCount) : qualifiedCount;
-          setStepStatus(2, 'running', `${kwDoneCount}/${keywords.length} từ khóa · ${rawCount} SP (${engineUsed})`);
-          setStepStatus(3, 'running', `${qualifiedCount} SP đạt > $${minUsd} USD (đang đẩy sang B4)`);
-
-          if (kwAddedQual > 0) {
-            notifyAssetWorkers();
+        const searchWorkerCount = Math.min(keyCap, searchBatchQueue.length);
+        const commWorkerCount = Math.min(keyCap, Math.max(1, rawAffCookies.length || crawlCookies.length));
+        const commWorkersPromise = Promise.all(
+          Array.from({ length: commWorkerCount }, (_, cIdx) => runCommBatchWorker(cIdx))
+        );
+        await Promise.all(
+          Array.from({ length: searchWorkerCount }, (_, wIdx) => runSearchBatchWorker(wIdx))
+        );
+        searchPhaseDone = true;
+        notifyCommWorkers();
+        await commWorkersPromise;
+        // If stopped/paused with unchecked items still queued, roll back their keywords so Resume never skips them
+        if (commPendingQueue.length > 0) {
+          for (const p of commPendingQueue) {
+            if (p?.keyword) doneKeywords.delete(p.keyword);
           }
-          maybeSaveCheckpoint(true);
-
-          logAgent(
-            `  ✓ [B2 ${kwDoneCount}/${keywords.length}] "${kw}" → +${items.length} SP (+${kwAddedQual} đạt > $${minUsd} USD → đẩy thẳng sang B4)`,
-            'ok'
-          );
-
-          if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
-            stopProducingEarly = true;
-            logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
-            break;
-          }
+          kwDoneCount = doneKeywords.size;
         }
-      };
+        await flushPendingCommCache();
+      } else if (activeKwWorkers > 0) {
+        // ---- OPEN API / AFFILIATE COOKIE STREAMING PRODUCERS (commission returned directly in 1 call) ----
+        const kwQueue = keywordsToCrawl.map((kw, idx) => ({ kw, idx, retries: 0 }));
+        let inFlightKwCount = 0;
+        const runKwWorker = async (workerIdx) => {
+          while (!agentRun.stopRequested && !stopProducingEarly) {
+            const task = kwQueue.shift();
+            if (!task) {
+              if (inFlightKwCount > 0) {
+                await sleepInterruptible(150, () => agentRun.stopRequested);
+                continue;
+              }
+              break;
+            }
+            const { kw, idx: i } = task;
+            const displayNum = doneKeywords.size + 1;
+            logAgent(`  [B2 ${displayNum}/${keywords.length}] Cào "${kw}" (${engineUsed}, luồng #${workerIdx + 1})...`, 'info');
+            let items = [];
+            let netFailed = false;
+            let hit418Gate = false;
+            inFlightKwCount++;
+            try {
+              items = await fetchOneKeywordProducts({
+                engineUsed,
+                resCfg,
+                crawlCookies,
+                rawAffCookies,
+                deadCrawlCookies,
+                kw,
+                kwIdx: i,
+                workerIdx,
+                partnerMaxProducts,
+                agentRun,
+                logAgent,
+              });
+              consecutive418Count = 0;
+            } catch (err) {
+              const msg = String(err?.message || err);
+              netFailed = NETWORK_DROP_RE.test(msg);
+              hit418Gate = /gate\s*418|http\s*418|418\s+ở\s+sg|90309999|captcha/i.test(msg);
+              if (hit418Gate) {
+                consecutive418Count++;
+                logAgent(`  ⚠️ Lỗi khi tìm "${kw}": ${msg} (giữ lại trong checkpoint · 418 ${consecutive418Count}/2)`, 'warn');
+                if (consecutive418Count >= 2 && !pausedReason) {
+                  pausedReason = 'shopee_418';
+                  agentRun.stopRequested = true;
+                  stopProducingEarly = true;
+                  logAgent('🛑 Phát hiện Shopee SG gate 418 liên tiếp → tự động tạm dừng & lưu Checkpoint!', 'err');
+                  break;
+                }
+                continue;
+              } else {
+                logAgent(`  ⚠️ Lỗi khi tìm "${kw}": ${msg} (${netFailed ? 'giữ lại trong checkpoint để chạy lại' : 'tiếp tục từ khóa kế'})`, 'warn');
+                if (netFailed) continue;
+              }
+            } finally {
+              inFlightKwCount = Math.max(0, inFlightKwCount - 1);
+            }
 
-      const activeKwWorkers = Math.min(kwConcurrency, keywordsToCrawl.length);
-      if (activeKwWorkers > 0) {
+            if (!agentRun.stopRequested && !netFailed && !hit418Gate) {
+              doneKeywords.add(kw);
+            }
+            kwDoneCount = doneKeywords.size;
+
+            let kwAddedQual = 0;
+            if (items.length > 0) {
+              if (pushToKho) rawProductsForKho.push({ kw, items });
+              for (const p of items) {
+                const itemId = String(p.item_id || '').trim();
+                if (!itemId || seenItemIds.has(itemId)) continue;
+                seenItemIds.add(itemId);
+                rawCount++;
+
+                if (!allowDuplicates && (processedFileIds.has(itemId) || dbExportedIds.has(itemId))) {
+                  skippedDup++;
+                  continue;
+                }
+                const name = String(p.name || '');
+                const price = Number(p.price) || 0;
+                const sold30d = Number(p.sold_30d) || 0;
+                if (GIFT_FAKE_REGEX.test(name) || (price >= 980 && sold30d === 0)) {
+                  skippedGift++;
+                  continue;
+                }
+                if (blacklistMatchers.length && matchBlacklistTerm(`${name} ${p.shop_name || ''}`, blacklistMatchers)) {
+                  skippedBlacklist++;
+                  continue;
+                }
+                if ((minPriceSgd > 0 && price < minPriceSgd) || (maxPriceSgd > 0 && price > maxPriceSgd)) {
+                  skippedPrice++;
+                  continue;
+                }
+                if (emitQualifiedOrSkip(p, kw)) {
+                  kwAddedQual++;
+                }
+              }
+            }
+
+            agentRun.rawCount = rawCount;
+            agentRun.qualifiedCount = maxVideos > 0 ? Math.min(maxVideos, qualifiedCount) : qualifiedCount;
+            setStepStatus(2, 'running', `${kwDoneCount}/${keywords.length} từ khóa · ${rawCount} SP (${engineUsed})`);
+            setStepStatus(3, 'running', `${qualifiedCount} SP đạt > $${minUsd} USD (đang đẩy sang B4)`);
+
+            if (kwAddedQual > 0) notifyAssetWorkers();
+            maybeSaveCheckpoint(true);
+
+            logAgent(
+              `  ✓ [B2 ${kwDoneCount}/${keywords.length}] "${kw}" → +${items.length} SP (+${kwAddedQual} đạt > $${minUsd} USD → đẩy thẳng sang B4)`,
+              'ok'
+            );
+
+            if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
+              stopProducingEarly = true;
+              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              break;
+            }
+          }
+        };
         await Promise.all(Array.from({ length: activeKwWorkers }, (_, wIdx) => runKwWorker(wIdx)));
       }
       step2Done = true;
@@ -2625,10 +3124,14 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         }
         throw new Error('Đã dừng theo yêu cầu người dùng.');
       }
-      if (!rawCount && !enriched.length && !assetQueue.length) {
+      if (!rawCount && !rawSearchLinksCount && !enriched.length && !assetQueue.length) {
         throw new Error('Bước 2 không tìm được sản phẩm có hoa hồng nào trên Shopee SG.');
       }
-      setStepStatus(2, 'done', `${rawCount} SP có HH (${engineUsed}${activeKwWorkers ? ` · ${activeKwWorkers} luồng` : ' · từ checkpoint'})`);
+      const turboB2Summary =
+        engineUsed === 'partner_api' && rawSearchLinksCount > 0
+          ? `${rawSearchLinksCount} link → ${rawCount} có HH (cắt ${preFilteredSavedCount} rác${commCacheHits ? ` · ${commCacheHits} cache` : ''})`
+          : `${rawCount} SP có HH (${engineUsed}${activeKwWorkers ? ` · ${activeKwWorkers} luồng` : ' · từ checkpoint'})`;
+      setStepStatus(2, 'done', turboB2Summary);
       setStepStatus(
         3,
         'done',

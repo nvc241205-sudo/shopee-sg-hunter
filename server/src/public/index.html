@@ -110,9 +110,9 @@
       <div class="card ui-card-spacious" style="margin-bottom:20px;">
         <div class="card-head" style="margin-bottom:18px;">
           <div>
-            <h2 class="ui-h2"><span class="emj emj-float" aria-hidden="true">🤖</span> Quy Trình AI Agent Tự Động (5 Bước)</h2>
+            <h2 class="ui-h2"><span class="emj emj-float" aria-hidden="true">🤖</span> Quy Trình AI Agent Tự Động (5 Bước Turbo)</h2>
             <p class="muted">
-              1. Muse API tìm từ khóa → 2. Shopee API cào SP → 3. Lọc HH &gt; 1 USD (SGD) → 4. Lấy ảnh &amp; mô tả → 5. Xuất <code>flow-video-mau.xlsx</code> (sheet <code>San pham</code>).
+              1. Cào từ khóa Shopee SG Turbo (~1s) → 2. Cào link 3 Pha Turbo → 3. Lọc HH &gt; 1 USD (SGD) → 4. Lấy ảnh &amp; mô tả → 5. Xuất <code>flow-video-mau.xlsx</code> (sheet <code>San pham</code>).
             </p>
           </div>
           <div class="btn-group">
@@ -137,6 +137,10 @@
             </div>
           </div>
           <div class="btn-group" style="align-self:flex-end;">
+            <button type="button" id="btnAgentTurboKeywords" class="btn btn-ghost ui-btn-lg" title="Cào tức thì 15–500 từ khóa thật người mua Shopee SG (~0.5–2s, không cần Cookie/Muse) thả xuống ô để xem hoặc chỉnh sửa trước khi chạy">
+              <span class="emj emj-zap" aria-hidden="true">⚡</span>
+              Cào từ khóa nhanh
+            </button>
             <button type="button" id="btnAgentStart" class="btn btn-primary ui-btn-lg">
               <span class="emj emj-rocket-hover" aria-hidden="true">🚀</span>
               Chạy AI Agent 5 Bước
@@ -148,18 +152,34 @@
           </div>
         </div>
         <div id="agNicheHint" class="prod-sub muted" style="margin-bottom:14px;">
-          💡 Nhập 1 chủ đề để Muse AI tự mở rộng từ khóa, hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> chạy song song · <code>Ctrl+Enter</code> để chạy ngay).
+          💡 Nhập 1 chủ đề rồi bấm <strong>⚡ Cào từ khóa nhanh</strong> (hoặc chạy thẳng 5 bước), hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> · <code>Ctrl+Enter</code> để chạy ngay).
         </div>
 
         <!-- CLEAN PARAMETER ROW -->
         <div class="filter-row" style="margin-bottom:18px;gap:14px;">
           <div class="field">
-            <label for="agKwCount">Số từ khóa (Muse)</label>
-            <input type="number" id="agKwCount" min="1" value="15" style="width:110px;" />
+            <label for="agKwCount">Số từ khóa</label>
+            <input type="number" id="agKwCount" min="1" max="500" value="15" style="width:96px;" />
+          </div>
+          <div class="field">
+            <label for="agLimitPerKw">SP / từ khóa (B2)</label>
+            <select id="agLimitPerKw" style="min-width:128px;" title="Số SP cào tối đa mỗi từ khóa ở Pha 2A (300 là mức Turbo ngọt nhất, 0 lỗi timeout 524)">
+              <option value="150">150 · Siêu nhanh</option>
+              <option value="300" selected>300 · Turbo</option>
+              <option value="500">500 · Sâu</option>
+              <option value="0">Max (tới 5.000)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="agB2SortBy">Sắp xếp (B2)</label>
+            <select id="agB2SortBy" style="min-width:116px;">
+              <option value="relevancy" selected>Liên quan</option>
+              <option value="sales">Bán chạy</option>
+            </select>
           </div>
           <div class="field">
             <label for="agMinUsd">Hoa hồng &gt; (USD)</label>
-            <input type="number" id="agMinUsd" step="0.1" min="0" value="1.0" style="width:105px;" />
+            <input type="number" id="agMinUsd" step="0.1" min="0" value="1.0" style="width:100px;" />
           </div>
           <div class="field">
             <div class="field-label-row" style="gap:4px;">
@@ -194,8 +214,22 @@
           </div>
         </div>
 
-        <!-- SELECTABLE CHIPS BAR (Styleguide Chips: Image Mode + Speed Mode + Cache) -->
+        <!-- SELECTABLE CHIPS BAR (Styleguide Chips: Keyword Source + Image Mode + Speed Mode + Cache) -->
         <div class="ui-chips-toolbar">
+          <div class="ui-chip-section">
+            <span class="ui-chip-label">Nguồn từ khóa (B1)</span>
+            <div class="ui-chip-group" id="agKwSourceChips" role="radiogroup" aria-label="Nguồn từ khóa Bước 1">
+              <button type="button" class="ui-chip active" data-kw-source="shopee_turbo" title="Cào trực tiếp từ khóa thật người mua Shopee SG qua search_hint (0.5–2s, 0 Cookie, 0 Proxy)">⚡ Shopee SG Turbo</button>
+              <button type="button" class="ui-chip" data-kw-source="muse" title="Gọi Muse AI sinh từ khóa (tự dự phòng sang Shopee SG Turbo nếu Muse chậm)">🤖 Muse AI</button>
+              <button type="button" class="ui-chip" data-kw-source="hybrid" title="Chạy song song Shopee SG Turbo + Muse AI rồi trộn lọc trùng">✨ Lai</button>
+            </div>
+            <select id="agKwSource" class="hidden" aria-hidden="true">
+              <option value="shopee_turbo" selected>Shopee SG Turbo</option>
+              <option value="muse">Muse AI</option>
+              <option value="hybrid">Lai (Shopee + Muse)</option>
+            </select>
+          </div>
+
           <div class="ui-chip-section">
             <span class="ui-chip-label">Chế độ cột <code>images</code></span>
             <div class="ui-chip-group" id="agImageModeChips" role="radiogroup" aria-label="Chế độ cột ảnh">

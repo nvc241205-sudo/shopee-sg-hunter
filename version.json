@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.8.5",
-  "build": 22,
-  "releasedAt": "2026-12-17T04:28:53.050Z",
-  "notes": "Sua Muse AI doc du multi-bubble + sua dich tieng Viet o to/nha bep (khong nham tieng Bo Dao Nha I'm) + tu cach ly nick dinh 418 de nick song tiep tuc cao + uu tien nick co AC_CERT_D"
+  "version": "2.9.0",
+  "build": 23,
+  "releasedAt": "2026-12-17T05:09:06.026Z",
+  "notes": "CAO TU KHOA TURBO & CAO LINK SP TURBO (Full 5 Buoc): Buoc 1 cao truc tiep tu khoa that Shopee SG search_hint (0.4-2s, 0 Cookie) + nut Cao tu khoa nhanh + Buoc 2 Tach 3 Pha (Search da tu khoa -> Tien loc 0ms + Cache HH 24h SQLite -> Batch Check HH 180 SP/lo) qua PartnerKeySemaphore(4) bao hoa 1 Key khong vuot luong, khong timeout 524"
 }

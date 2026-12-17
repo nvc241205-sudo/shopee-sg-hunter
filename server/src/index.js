@@ -60,6 +60,7 @@ import {
   refreshMuseTaskLinkCount,
 } from './muse.js';
 import { executeMuseTaskLocally } from './muse-runner.js';
+import { generateShopeeTurboKeywords } from './keyword-turbo.js';
 import {
   getMuseApiConfig,
   saveMuseApiConfig,
@@ -540,9 +541,36 @@ export async function startServer(opts = {}) {
         return sendJson(res, 200, { ok: state.status !== 'error', state });
       }
 
+      if (req.method === 'POST' && pathname === '/api/agent/keywords/turbo') {
+        try {
+          const body = await readJsonBody(req);
+          const niche = String(body.niche || '').trim();
+          const count = Math.max(1, Math.min(500, Number(body.count ?? body.keywordCount ?? 30) || 30));
+          if (!niche) {
+            return sendJson(res, 400, { ok: false, error: 'Vui lòng nhập chủ đề / ngách sản phẩm để cào từ khóa.' });
+          }
+          const result = await generateShopeeTurboKeywords(niche, count);
+          return sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/agent/config') {
         const body = await readJsonBody(req);
         const patch = {};
+        if (body.keyword_source || body.keywordSource) {
+          const ks = String(body.keyword_source || body.keywordSource).trim();
+          if (['shopee_turbo', 'muse', 'hybrid'].includes(ks)) patch.keywordSource = ks;
+        }
+        if (body.limit_per_keyword !== undefined || body.limitPerKeyword !== undefined) {
+          const lim = Number(body.limit_per_keyword ?? body.limitPerKeyword);
+          patch.limitPerKeyword = Number.isFinite(lim) && lim > 0 ? Math.floor(lim) : 0;
+        }
+        if (body.sort_by || body.sortBy) {
+          const sb = String(body.sort_by || body.sortBy).trim();
+          if (['relevancy', 'sales', 'ctime'].includes(sb)) patch.sortBy = sb;
+        }
         if (body.step4_mode || body.step4Mode) patch.step4Mode = body.step4_mode || body.step4Mode;
         if (body.cdp_browsers !== undefined || body.cdpBrowsers !== undefined) {
           patch.cdpBrowsers = Math.min(20, Math.max(1, Number(body.cdp_browsers ?? body.cdpBrowsers) || 10));

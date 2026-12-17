@@ -267,8 +267,14 @@ export async function partnerSearchProducts({
   else if (Array.isArray(data.data)) rawList = data.data;
   else if (Array.isArray(data.results)) {
     for (const entry of data.results) {
-      if (Array.isArray(entry?.products)) rawList.push(...entry.products);
-      else if (entry?.item_id) rawList.push(entry);
+      const entryKw = String(entry?.keyword || '').trim();
+      if (Array.isArray(entry?.products)) {
+        for (const p of entry.products) {
+          rawList.push(entryKw && !p?.keyword ? { ...p, keyword: entryKw } : p);
+        }
+      } else if (entry?.item_id) {
+        rawList.push(entry);
+      }
     }
   }
 
@@ -277,6 +283,7 @@ export async function partnerSearchProducts({
   for (const raw of rawList) {
     const item = normalizePartnerProduct(raw);
     if (item && !seen.has(item.item_id)) {
+      if (raw?.keyword) item.keyword = String(raw.keyword).trim();
       seen.add(item.item_id);
       normalized.push(item);
     }
@@ -301,6 +308,7 @@ export async function partnerCheckCommission({
   links = [],
   items = [],
   cookies = [],
+  priceByItemId = null,
 }) {
   const cookieArr = cleanCookieLines(cookies);
   if (!cookieArr.length) {
@@ -345,11 +353,19 @@ export async function partnerCheckCommission({
     const shopeePct = Math.round((parseFloat(String(hit.shopee_commission_rate ?? 0).replace('%', '')) || 0) * 100) / 100;
     const finalRate = totalPct > 0 ? totalPct : Math.round((sellerPct + shopeePct) * 100) / 100;
     const hasComm = hit.has_commission != null ? Boolean(hit.has_commission) && finalRate > 0 : finalRate > 0;
-    const price = normalizeSgdPrice(hit.price ?? 0);
+    const hitPrice = normalizeSgdPrice(hit.price ?? 0);
+    const knownPrice =
+      priceByItemId instanceof Map
+        ? Number(priceByItemId.get(itemId) || 0)
+        : priceByItemId && typeof priceByItemId === 'object'
+        ? Number(priceByItemId[itemId] || 0)
+        : 0;
+    const price = hitPrice > 0 ? hitPrice : knownPrice > 0 ? Math.round(knownPrice * 100) / 100 : 0;
     const sales = Math.max(0, Number(hit.sales ?? hit.sold ?? 0) || 0);
+    const explicitMoney = Number(hit.commission_money ?? hit.commission ?? hit.commission_amount ?? 0) || 0;
     const money =
-      Number(hit.commission_money ?? hit.commission ?? 0) > 0
-        ? Math.round(Number(hit.commission_money ?? hit.commission) * 100) / 100
+      explicitMoney > 0
+        ? Math.round(explicitMoney * 100) / 100
         : price > 0 && finalRate > 0
         ? Math.round(price * (finalRate / 100) * 100) / 100
         : 0;
@@ -358,6 +374,7 @@ export async function partnerCheckCommission({
       item_id: itemId,
       shop_id: shopId,
       name: String(hit.name || ''),
+      shop_name: String(hit.shop_name || ''),
       price,
       sold_30d: sales,
       historical_sold: sales,

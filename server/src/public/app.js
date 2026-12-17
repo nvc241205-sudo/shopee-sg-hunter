@@ -1542,6 +1542,10 @@
   }
 
   function syncStyleguideChips() {
+    const kwSrcVal = document.getElementById('agKwSource')?.value || 'shopee_turbo';
+    document.querySelectorAll('#agKwSourceChips .ui-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.kwSource === kwSrcVal);
+    });
     const imgVal = document.getElementById('agImagesMode')?.value || 'first';
     document.querySelectorAll('#agImageModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.imgMode === imgVal);
@@ -1577,6 +1581,62 @@
         })
         .join('') || '<div class="muted">Không có dòng nhật ký nào khớp bộ lọc.</div>';
   }
+
+  document.querySelectorAll('#agKwSourceChips .ui-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sel = document.getElementById('agKwSource');
+      if (sel) {
+        sel.value = btn.dataset.kwSource || 'shopee_turbo';
+        sel.dataset.userTouched = '1';
+      }
+      syncStyleguideChips();
+    });
+  });
+
+  document.getElementById('btnAgentTurboKeywords')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnAgentTurboKeywords');
+    const inp = document.getElementById('agNicheInput');
+    const hint = document.getElementById('agNicheHint');
+    const rawText = String(inp?.value || '').trim();
+    if (!rawText) {
+      showModal('Thiếu chủ đề', '<p>Hãy nhập 1 chủ đề/ngách sản phẩm (VD: <code>o tô</code>, <code>nhà bếp</code>, <code>thú cưng</code>) trước khi cào từ khóa nhanh.</p>');
+      return;
+    }
+    const seedLine = rawText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || rawText;
+    const count = Math.max(5, Math.min(500, Number(document.getElementById('agKwCount')?.value) || 30));
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ Đang cào...';
+    }
+    try {
+      const res = await api('/api/agent/keywords/turbo', {
+        method: 'POST',
+        body: JSON.stringify({ niche: seedLine, count }),
+      });
+      const list = Array.isArray(res.keywords) ? res.keywords : [];
+      if (inp && list.length) {
+        inp.value = list.join('\n');
+        inp.dataset.userTouched = '1';
+        updateAgNicheHint();
+      }
+      if (hint) {
+        const sec = ((Number(res.elapsedMs) || 0) / 1000).toFixed(2);
+        hint.innerHTML = `⚡ <strong>Shopee SG Turbo xong trong ${sec}s!</strong> Đã nạp <strong>${list.length} từ khóa thật Shopee SG</strong> (dịch: <code>${esc(res.translatedNiche || seedLine)}</code>) — bạn có thể chỉnh/xóa bớt dòng rồi bấm <strong>🚀 Chạy AI Agent 5 Bước</strong> ngay!`;
+        hint.className = 'prod-sub text-green';
+      }
+    } catch (e) {
+      if (hint) {
+        hint.textContent = '✕ Lỗi cào từ khóa nhanh: ' + e.message;
+        hint.className = 'prod-sub text-red';
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  });
 
   document.querySelectorAll('#agImageModeChips .ui-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1699,7 +1759,7 @@
       hint.className = 'prod-sub text-orange';
     } else {
       hint.innerHTML =
-        '💡 Nhập 1 chủ đề để Muse AI tự mở rộng từ khóa, hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> chạy song song · <code>Ctrl+Enter</code> để chạy ngay).';
+        '💡 Nhập 1 chủ đề rồi bấm <strong>⚡ Cào từ khóa nhanh</strong> (hoặc chạy thẳng 5 bước), hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> · <code>Ctrl+Enter</code> để chạy ngay).';
       hint.className = 'prod-sub muted';
     }
   }
@@ -1719,7 +1779,14 @@
       };
       setIfEmptyOrBoot('agNicheInput', cfg.niche || 'smart kitchen gadgets');
       updateAgNicheHint();
-      setIfEmptyOrBoot('agKwCount', cfg.keywordCount ?? 6);
+      setIfEmptyOrBoot('agKwCount', cfg.keywordCount ?? 15);
+      setIfEmptyOrBoot('agKwSource', cfg.keywordSource || 'shopee_turbo');
+      const limEl = document.getElementById('agLimitPerKw');
+      if (limEl && !limEl.dataset.userTouched && cfg.limitPerKeyword !== undefined) {
+        const vStr = String(Number(cfg.limitPerKeyword) || 0);
+        if ([...limEl.options].some((o) => o.value === vStr)) limEl.value = vStr;
+      }
+      setIfEmptyOrBoot('agB2SortBy', cfg.sortBy || 'relevancy');
       setIfEmptyOrBoot('agMinUsd', cfg.minUsd ?? 1.0);
       setIfEmptyOrBoot('agUsdToSgd', cfg.usdToSgd ?? 1.35);
       if (Number(cfg.minPriceSgd) > 0) setIfEmptyOrBoot('agPreMinPrice', cfg.minPriceSgd);
@@ -1969,7 +2036,7 @@
     }, 1500);
   }
 
-  ['agNicheInput', 'agKwCount', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
+  ['agNicheInput', 'agKwCount', 'agKwSource', 'agLimitPerKw', 'agB2SortBy', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', (e) => {
       e.currentTarget.dataset.userTouched = '1';
     });
@@ -1997,6 +2064,9 @@
     return {
       niche: document.getElementById('agNicheInput')?.value.trim(),
       keyword_count: Number(document.getElementById('agKwCount')?.value) || 15,
+      keyword_source: document.getElementById('agKwSource')?.value || 'shopee_turbo',
+      limit_per_keyword: Number(document.getElementById('agLimitPerKw')?.value ?? 300),
+      sort_by: document.getElementById('agB2SortBy')?.value || 'relevancy',
       min_usd: Number(document.getElementById('agMinUsd')?.value) || 1.0,
       usd_to_sgd: Number(document.getElementById('agUsdToSgd')?.value) || 1.35,
       min_price_sgd: rawMinP ? Math.max(0, Number(rawMinP) || 0) : 0,
