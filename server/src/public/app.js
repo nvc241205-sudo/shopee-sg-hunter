@@ -2015,6 +2015,16 @@
     if (qStartBtn) qStartBtn.disabled = isRunning;
     if (stopBtn) stopBtn.classList.toggle('hidden', !isRunning);
 
+    function formatShortNicheLabel(raw, maxLen = 40) {
+      const lines = String(raw || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!lines.length) return 'Shopee SG';
+      const first = lines[0].length > maxLen ? `${lines[0].slice(0, maxLen).trim()}…` : lines[0];
+      return lines.length > 1 ? `${first} (+${lines.length - 1} từ khóa)` : first;
+    }
+
     // Auto-Checkpoint Recovery Banner (survives internet drop, browser close, or PC restart)
     const resumeBanner = document.getElementById('agResumeBanner');
     const cp = st.checkpoint;
@@ -2031,11 +2041,12 @@
         const totalKw = Number(cp.totalKwCount || 0);
         const is418 = cp.pausedReason === 'shopee_418';
         const savedStr = cp.savedAt ? ` (lưu lúc ${new Date(cp.savedAt).toLocaleTimeString('vi-VN')})` : '';
+        const shortCpNiche = formatShortNicheLabel(cp.niche, 38);
         if (txtEl) {
           const parts = [
             is418
-              ? `<strong>⚠️ Tạm dừng do Shopee gate 418 — "${esc(cp.niche || 'Shopee SG')}"</strong>${esc(savedStr)}:`
-              : `<strong>Phiên cào dở "${esc(cp.niche || 'Shopee SG')}"</strong>${esc(savedStr)}:`,
+              ? `<strong>⚠️ Tạm dừng do Shopee gate 418 — "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`
+              : `<strong>Phiên cào dở "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`,
             `đã giữ an toàn <strong>${completedCnt.toLocaleString()} SP có ảnh</strong>`,
           ];
           if (pendingCnt > 0) parts.push(`còn <strong>${pendingCnt.toLocaleString()} SP</strong> chờ cào ảnh`);
@@ -2077,7 +2088,9 @@
       const qPrefix = qRunning ? `[Hàng đợi ngách ${st.queue.currentIndex || 1}/${st.queue.total || 1}] ` : '';
       if (isRunning) {
         const eng = st.engineUsed ? ` [${st.engineUsed}]` : '';
-        const msg = `${qPrefix}AI Agent Turbo${eng} đang chạy song song Bước ${st.currentStep}/5 cho ngách "${st.niche}"...`;
+        const kwCnt = Array.isArray(st.keywords) && st.keywords.length > 0 ? st.keywords.length : 0;
+        const kwNote = kwCnt > 0 ? ` (${kwCnt} từ khóa)` : '';
+        const msg = `${qPrefix}AI Agent Turbo${eng} đang chạy song song Bước ${st.currentStep}/5${kwNote}...`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'info', msg, { running: true });
       } else if (st.status === 'completed') {

@@ -1031,10 +1031,17 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const logAgent = (text, level = 'info') => appendAgentLog(agentRun, text, level);
   const setStepStatus = (num, status, detail = '') => updateAgentStepStatus(agentRun, num, status, detail);
 
+  const shortNicheLog = (() => {
+    const lines = String(agentRun.niche || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return 'Shopee SG';
+    const first = lines[0].length > 48 ? `${lines[0].slice(0, 48).trim()}…` : lines[0];
+    return lines.length > 1 ? `${first} (+${lines.length - 1} từ khóa)` : first;
+  })();
+
   logAgent(
     resumeCp
-      ? `♻️ Tiếp tục phiên cào dở (${presetInfo.label}) cho ngách "${agentRun.niche}" | Auto-Checkpoint đang bảo vệ dữ liệu liên tục.`
-      : `🚀 AI Agent Turbo bắt đầu (${presetInfo.label}) cho ngách "${agentRun.niche}" | HH > $${minUsd} USD (= S$${minSgd.toFixed(2)}) | Xuất: ${maxVideos > 0 ? maxVideos : 'TỐI ĐA'} · Auto-Checkpoint BẬT.`,
+      ? `♻️ Tiếp tục phiên cào dở (${presetInfo.label}) — "${shortNicheLog}" | Auto-Checkpoint đang bảo vệ dữ liệu liên tục.`
+      : `🚀 AI Agent Turbo bắt đầu (${presetInfo.label}) — "${shortNicheLog}" | HH > $${minUsd} USD (= S$${minSgd.toFixed(2)}) | Xuất: ${maxVideos > 0 ? maxVideos : 'TỐI ĐA'} · Auto-Checkpoint BẬT.`,
     'info'
   );
 

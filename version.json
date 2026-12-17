@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.10.1",
-  "build": 26,
-  "releasedAt": "2026-12-17T06:55:50.020Z",
-  "notes": "Toi uu giao dien & mac dinh nhanh nhat: gom 3 hang tuy chon thanh 1 thanh gon sach voi preset nhanh nhat bat san (Shopee SG Turbo + Sieu toc 8x10 + API Anh + Anh dau + Cache & Don mo ta BAT), an tuy chinh chi tiet trong ngan keo Tuy chinh nang cao co nut Dat lai mac dinh nhanh nhat"
+  "version": "2.10.2",
+  "build": 27,
+  "releasedAt": "2026-12-17T07:10:19.986Z",
+  "notes": "Bo in tran toan bo danh sach tu khoa vao thanh trang thai dang chay, banner Checkpoint va log khoi dong (chi hien so luong tu khoa / rut gon 1 dong gon sach)"
 }
