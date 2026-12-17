@@ -550,10 +550,10 @@
             </div>
             <div class="field" style="margin-bottom:8px;">
               <div class="field-label-row">
-                <label for="sgJsonInput">Dán trực tiếp JSON Cookie Web (<code>[...]</code>, <code>{"cookies":[...]}</code>, hoặc <code>{"SPC_ST":"..."}</code>)</label>
+                <label for="sgJsonInput">Dán trực tiếp JSON (hỗ trợ <code>[{"username":"...","cookie":"...","proxy":"host:port:user:pass"}]</code> · Cookie-Editor · J2Team)</label>
                 <span id="sgJsonPreviewHint" class="prod-sub muted">Chưa dán JSON</span>
               </div>
-              <textarea id="sgJsonInput" rows="5" class="mono-input" placeholder='[{"name":"SPC_ST","value":"...","domain":".shopee.sg","httpOnly":true,"secure":true}, ...]'></textarea>
+              <textarea id="sgJsonInput" rows="5" class="mono-input" placeholder='[{"username":"TK LIVE|email@gmail.com","cookie":"csrftoken=...; SPC_U=...; SPC_ST=...","proxy":"host:port:user:pass"}]'></textarea>
             </div>
             <div class="btn-group">
               <button type="button" id="btnDoImportSgJson" class="btn btn-primary btn-sm">💾 Nhập JSON &amp; Lưu vào Bể</button>

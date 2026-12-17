@@ -324,7 +324,8 @@
         });
         await Promise.all([loadCommissionResources(false), loadShopeeAccounts(false)]);
         if (st) {
-          st.textContent = `✓ Đã tự chuyển đổi file JSON (${file.name}) & lưu ${res.total} nick vào Bể Cookie + Quản lý tài khoản!`;
+          const pxTxt = res.withProxyCount ? ` (${res.withProxyCount}/${res.total} có Proxy riêng)` : '';
+          st.textContent = `✓ Đã nhập file JSON (${file.name}): ${res.total} nick${pxTxt} vào Quản lý tài khoản & Bể Cookie (cookie | proxy)!`;
           st.className = 'status-msg text-green';
         }
       } else {
@@ -2696,9 +2697,22 @@
         if (
           Array.isArray(parsed) &&
           parsed.length > 0 &&
-          parsed.every((x) => x && typeof x === 'object' && (Array.isArray(x.cookies) || typeof x.cookie === 'string'))
+          parsed.every((x) => x && typeof x === 'object' && (Array.isArray(x.cookies) || typeof x.cookie === 'string' || typeof x.cookie_header === 'string'))
         ) {
-          return { ok: true, err: false, text: `✓ Phát hiện mảng ${parsed.length} tài khoản JSON sẵn sàng nhập` };
+          const withPx = parsed.filter((x) => String(x.proxy || '').trim()).length;
+          return {
+            ok: true,
+            err: false,
+            text: `✓ Phát hiện mảng ${parsed.length} tài khoản JSON${withPx ? ` (${withPx}/${parsed.length} có kèm Proxy riêng!)` : ''} — sẵn sàng nhập`,
+          };
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (typeof parsed.cookie === 'string' || typeof parsed.cookie_header === 'string')) {
+          const hasPx = Boolean(String(parsed.proxy || '').trim());
+          return {
+            ok: true,
+            err: false,
+            text: `✓ Phát hiện 1 tài khoản JSON${parsed.username ? ` (${parsed.username})` : ''}${hasPx ? ' · có kèm Proxy riêng!' : ''}`,
+          };
         }
         let arr = [];
         if (Array.isArray(parsed)) arr = parsed;
@@ -2777,8 +2791,9 @@
         }),
       });
       document.getElementById('sgAccJsonBox')?.classList.add('hidden');
+      const pxTxt = res.withProxyCount ? ` · ${res.withProxyCount}/${res.total} có kèm Proxy riêng` : '';
       setSgAccMsg(
-        `✓ Đã nhập ${res.total} file JSON Web (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật theo SPC_U) & tự đồng bộ vào Bể Cookie!`,
+        `✓ Đã nhập ${res.total} tài khoản từ file JSON (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật theo SPC_U${pxTxt}) & tự đồng bộ cookie | proxy vào Bể Cookie!`,
         'ok'
       );
       await Promise.all([loadShopeeAccounts(false), loadCommissionResources(false)]);
@@ -2818,8 +2833,9 @@
         });
         setSgAccMsg(`✓ Đã nhập JSON Web & mở trình duyệt đăng nhập sẵn (${res.total} nick)!`, 'info');
       } else {
+        const pxTxt = res.withProxyCount ? ` · ${res.withProxyCount}/${res.total} có kèm Proxy riêng` : '';
         setSgAccMsg(
-          `✓ Đã nhập JSON Web (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật) & tự đẩy vào Bể Cookie!`,
+          `✓ Đã nhập ${res.total} tài khoản JSON (${res.createdCount} tạo mới · ${res.updatedCount} cập nhật${pxTxt}) & tự đẩy cookie | proxy vào Bể Cookie!`,
           'ok'
         );
       }

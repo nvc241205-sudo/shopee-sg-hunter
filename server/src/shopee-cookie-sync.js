@@ -221,16 +221,33 @@ export function normalizeShopeeCookieHeader(rawInput) {
   }
 
   // Standard header line (`k=v; k2=v2` with optional `| proxy`)
-  const pipeIdx = raw.indexOf('|');
-  const cookiePart = (pipeIdx >= 0 ? raw.slice(0, pipeIdx) : raw).replace(/\r?\n/g, ' ').trim();
-  const proxyPart = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() : '';
-  const pairs = cookiePart
-    .split(';')
-    .map((s) => s.trim())
-    .filter((s) => s && s.includes('='));
+  const pipeIdx = raw.lastIndexOf('|');
+  let cookiePart = raw;
+  let proxyPart = '';
+  if (pipeIdx > 0) {
+    const right = raw.slice(pipeIdx + 1).trim();
+    if (!right || /^(https?|socks5?):\/\//i.test(right) || /^[\w.-]+:\d{2,5}(:.+)?$/.test(right)) {
+      cookiePart = raw.slice(0, pipeIdx);
+      proxyPart = right;
+    }
+  }
+  cookiePart = cookiePart.replace(/\r?\n/g, ' ').trim();
+  // Deduplicate repeated cookie names (keep latest/last occurrence)
+  const pairMap = new Map();
+  for (const seg of cookiePart.split(';')) {
+    const t = seg.trim();
+    const eq = t.indexOf('=');
+    if (eq <= 0) continue;
+    const k = t.slice(0, eq).trim();
+    const v = t.slice(eq + 1).trim();
+    if (!k) continue;
+    if (pairMap.has(k)) pairMap.delete(k);
+    pairMap.set(k, `${k}=${v}`);
+  }
+  const pairs = [...pairMap.values()];
   return {
     header: pairs.join('; '),
-    proxy: proxyPart,
+    proxy: proxyPart ? normalizeProxyString(proxyPart) : '',
     count: pairs.length,
     cookiesJson: '',
     targetUrl: 'https://shopee.sg',
@@ -1096,6 +1113,101 @@ export async function syncAllAccountsToPool(db) {
   return { ok: true, synced, totalPoolCount: lastTotal };
 }
 
+function isAccountRecordObj(x) {
+  return Boolean(
+    x &&
+      typeof x === 'object' &&
+      !Array.isArray(x) &&
+      (Array.isArray(x.cookies) || typeof x.cookie === 'string' || typeof x.cookie_header === 'string')
+  );
+}
+
+function expandRawJsonToImportItems(rawText, { fallbackLabel = '', fallbackProxy = '', fallbackPool = 'storefront' } = {}) {
+  const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!cleaned) return [];
+
+  let parsed = null;
+  if (cleaned.startsWith('[') || cleaned.startsWith('{')) {
+    try {
+      parsed = JSON.parse(cleaned.replace(/,\s*([}\]])/g, '$1'));
+    } catch (_) {}
+  }
+
+  // Case 1: Array of account objects: [{ username, cookie, proxy }, ...] (e.g. users_*.json)
+  if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(isAccountRecordObj)) {
+    return parsed.map((acc, idx) => {
+      const uname = String(acc.username || acc.email || '').trim();
+      const lbl = String(acc.label || acc.name || uname || fallbackLabel || `Nick JSON #${idx + 1}`).trim();
+      const rawCk = Array.isArray(acc.cookies)
+        ? JSON.stringify(acc.cookies)
+        : String(acc.cookie ?? acc.cookie_header ?? '').trim();
+      return {
+        label: lbl,
+        username: uname,
+        password: String(acc.password || '').trim(),
+        proxy: normalizeProxyString(acc.proxy || fallbackProxy || ''),
+        pool: acc.pool === 'affiliate' ? 'affiliate' : fallbackPool === 'affiliate' ? 'affiliate' : 'storefront',
+        raw: rawCk,
+      };
+    });
+  }
+
+  // Case 2: Wrapper object { accounts: [...] } or { users: [...] }
+  const wrappedList = Array.isArray(parsed?.accounts)
+    ? parsed.accounts
+    : Array.isArray(parsed?.users)
+    ? parsed.users
+    : null;
+  if (wrappedList && wrappedList.length > 0 && wrappedList.every(isAccountRecordObj)) {
+    return wrappedList.map((acc, idx) => {
+      const uname = String(acc.username || acc.email || '').trim();
+      const lbl = String(acc.label || acc.name || uname || fallbackLabel || `Nick JSON #${idx + 1}`).trim();
+      const rawCk = Array.isArray(acc.cookies)
+        ? JSON.stringify(acc.cookies)
+        : String(acc.cookie ?? acc.cookie_header ?? '').trim();
+      return {
+        label: lbl,
+        username: uname,
+        password: String(acc.password || '').trim(),
+        proxy: normalizeProxyString(acc.proxy || fallbackProxy || ''),
+        pool: acc.pool === 'affiliate' ? 'affiliate' : fallbackPool === 'affiliate' ? 'affiliate' : 'storefront',
+        raw: rawCk,
+      };
+    });
+  }
+
+  // Case 3: Single account object { username, cookie, proxy }
+  if (isAccountRecordObj(parsed) && (typeof parsed.cookie === 'string' || typeof parsed.cookie_header === 'string' || parsed.proxy || parsed.username)) {
+    const uname = String(parsed.username || parsed.email || '').trim();
+    const lbl = String(parsed.label || parsed.name || uname || fallbackLabel || '').trim();
+    const rawCk = Array.isArray(parsed.cookies)
+      ? JSON.stringify(parsed.cookies)
+      : String(parsed.cookie ?? parsed.cookie_header ?? '').trim();
+    return [
+      {
+        label: lbl,
+        username: uname,
+        password: String(parsed.password || '').trim(),
+        proxy: normalizeProxyString(parsed.proxy || fallbackProxy || ''),
+        pool: parsed.pool === 'affiliate' ? 'affiliate' : fallbackPool === 'affiliate' ? 'affiliate' : 'storefront',
+        raw: rawCk,
+      },
+    ];
+  }
+
+  // Case 4: Standard single-account Cookie-Editor / J2Team / Key-Value JSON or Cookie header
+  return [
+    {
+      label: String(fallbackLabel || '').trim(),
+      username: '',
+      password: '',
+      proxy: normalizeProxyString(fallbackProxy || ''),
+      pool: fallbackPool === 'affiliate' ? 'affiliate' : 'storefront',
+      raw: cleaned,
+    },
+  ];
+}
+
 export async function importShopeeJsonEntries(db, { entries = [], rawJson = '', label = '', proxy = '', pool = 'storefront' }) {
   await ensureShopeeAccountsTable(db);
   const itemsToImport = [];
@@ -1103,62 +1215,40 @@ export async function importShopeeJsonEntries(db, { entries = [], rawJson = '', 
   if (Array.isArray(entries) && entries.length > 0) {
     for (const e of entries) {
       if (!e || !e.raw) continue;
-      itemsToImport.push({
-        label: String(e.label || '').trim(),
-        proxy: String(e.proxy || proxy || '').trim(),
-        pool: e.pool === 'affiliate' ? 'affiliate' : pool === 'affiliate' ? 'affiliate' : 'storefront',
-        raw: String(e.raw),
+      const expanded = expandRawJsonToImportItems(String(e.raw), {
+        fallbackLabel: String(e.label || '').trim(),
+        fallbackProxy: String(e.proxy || proxy || '').trim(),
+        fallbackPool: e.pool === 'affiliate' ? 'affiliate' : pool === 'affiliate' ? 'affiliate' : 'storefront',
       });
+      itemsToImport.push(...expanded);
     }
   } else if (String(rawJson || '').trim()) {
-    const cleaned = String(rawJson).replace(/^\uFEFF/, '').trim();
-    let parsedMulti = null;
-    try {
-      const p = JSON.parse(cleaned);
-      // Detect multi-account JSON array: [{ label/name/username, cookies: [...] | cookie: "..." }, ...]
-      if (
-        Array.isArray(p) &&
-        p.length > 0 &&
-        p.every((x) => x && typeof x === 'object' && (Array.isArray(x.cookies) || typeof x.cookie === 'string'))
-      ) {
-        parsedMulti = p;
-      }
-    } catch (_) {}
-
-    if (parsedMulti) {
-      parsedMulti.forEach((acc, idx) => {
-        itemsToImport.push({
-          label: String(acc.label || acc.name || acc.username || `Nick JSON #${idx + 1}`).trim(),
-          proxy: String(acc.proxy || proxy || '').trim(),
-          pool: acc.pool === 'affiliate' ? 'affiliate' : pool === 'affiliate' ? 'affiliate' : 'storefront',
-          raw: Array.isArray(acc.cookies) ? JSON.stringify(acc.cookies) : String(acc.cookie || ''),
-        });
-      });
-    } else {
-      itemsToImport.push({
-        label: String(label || '').trim(),
-        proxy: String(proxy || '').trim(),
-        pool: pool === 'affiliate' ? 'affiliate' : 'storefront',
-        raw: cleaned,
-      });
-    }
+    const expanded = expandRawJsonToImportItems(String(rawJson), {
+      fallbackLabel: String(label || '').trim(),
+      fallbackProxy: String(proxy || '').trim(),
+      fallbackPool: pool === 'affiliate' ? 'affiliate' : 'storefront',
+    });
+    itemsToImport.push(...expanded);
   }
 
   if (!itemsToImport.length) {
     throw new Error('Chưa có nội dung JSON Cookie Web nào để nhập.');
   }
 
-  const existing = await db.all(`SELECT id, spc_u, label FROM shopee_cookie_accounts`);
+  const existing = await db.all(`SELECT id, spc_u, label, username FROM shopee_cookie_accounts`);
   const bySpcU = new Map(existing.filter((r) => r.spc_u).map((r) => [String(r.spc_u), r]));
 
   const results = [];
   let createdCount = 0;
   let updatedCount = 0;
+  let withProxyCount = 0;
 
   for (let i = 0; i < itemsToImport.length; i++) {
     const item = itemsToImport[i];
     const norm = normalizeShopeeCookieHeader(item.raw);
     if (!norm.header) continue;
+    const effectiveProxy = normalizeProxyString(item.proxy || norm.proxy || '');
+    if (effectiveProxy) withProxyCount++;
     const spcU = extractSpcU(norm.header);
     const inferredPool =
       item.pool === 'affiliate' || /affiliate\.shopee\.sg/i.test(norm.targetUrl || '')
@@ -1169,7 +1259,9 @@ export async function importShopeeJsonEntries(db, { entries = [], rawJson = '', 
       const hit = bySpcU.get(spcU);
       const upd = await updateShopeeAccount(db, hit.id, {
         label: item.label || hit.label,
-        proxy: item.proxy || undefined,
+        username: item.username || hit.username || undefined,
+        password: item.password || undefined,
+        proxy: effectiveProxy || undefined,
         pool: inferredPool,
         cookies_json: item.raw,
       });
@@ -1179,7 +1271,9 @@ export async function importShopeeJsonEntries(db, { entries = [], rawJson = '', 
       const autoLabel = item.label || (spcU ? `Nick JSON (${spcU})` : `Nick JSON #${existing.length + createdCount + 1}`);
       const cr = await createShopeeAccount(db, {
         label: autoLabel,
-        proxy: item.proxy,
+        username: item.username || '',
+        password: item.password || '',
+        proxy: effectiveProxy,
         pool: inferredPool,
         cookies_json: item.raw,
       });
@@ -1198,6 +1292,7 @@ export async function importShopeeJsonEntries(db, { entries = [], rawJson = '', 
     total: results.length,
     createdCount,
     updatedCount,
+    withProxyCount,
     accounts: results.map((r) => r.account),
     firstAccountId: results[0]?.account?.id || '',
   };

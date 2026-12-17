@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.7.2",
-  "build": 15,
-  "releasedAt": "2026-12-17T02:02:12.318Z",
-  "notes": "Chuyen o nhap tu khoa sang nhieu dong (Enter xuong dong): nhap tu 2 dong tro len se chay truc tiep moi tu khoa 1 luong song song"
+  "version": "2.7.3",
+  "build": 16,
+  "releasedAt": "2026-12-17T02:21:23.912Z",
+  "notes": "Ho tro nhap file/dan JSON nhieu tai khoan kem Proxy rieng [{username, cookie, proxy}]: tu tach nick, loc trung cookie, gan dung Proxy & dong bo cookie|proxy"
 }
