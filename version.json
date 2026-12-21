@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.10.2",
-  "build": 27,
-  "releasedAt": "2026-12-17T07:10:19.986Z",
-  "notes": "Bo in tran toan bo danh sach tu khoa vao thanh trang thai dang chay, banner Checkpoint va log khoi dong (chi hien so luong tu khoa / rut gon 1 dong gon sach)"
+  "version": "2.11.0",
+  "build": 28,
+  "releasedAt": "2026-12-21T01:48:23.184Z",
+  "notes": "Thiet ke lai giao dien sieu toi gian cho nguoi moi: gom man hinh chinh con dung 3 o co ban + 5 goi y chon nhanh + nut Huong dan 3 buoc, bo lap thong bao, rut gon tab Ket noi & Tai khoan thanh 2 buoc de hieu va thu gon tat ca cai dat chuyen sau"
 }

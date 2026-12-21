@@ -39,7 +39,7 @@
   function applyAdvMode(on) {
     document.body.classList.toggle('adv-mode-on', Boolean(on));
     if (advToggleBtn) {
-      advToggleBtn.textContent = on ? '✓ Đang hiện nâng cao' : '⚙️ Nâng cao';
+      advToggleBtn.textContent = on ? '✓ Đang bật nâng cao' : 'Nâng cao';
     }
   }
   applyAdvMode(localStorage.getItem('sg_adv_mode') === '1');
@@ -47,6 +47,61 @@
     const next = !document.body.classList.contains('adv-mode-on');
     localStorage.setItem('sg_adv_mode', next ? '1' : '0');
     applyAdvMode(next);
+  });
+
+  // Beginner 3-step quick guide modal
+  document.getElementById('btnOpenBeginnerGuide')?.addEventListener('click', () => {
+    showModal(
+      'Hướng dẫn nhanh (3 bước cho người mới)',
+      `<p class="muted" style="margin-top:0;">Bạn chỉ cần làm đúng 3 bước đơn giản dưới đây để có ngay file Excel sản phẩm chuẩn làm Video AI:</p>
+      <div class="guide-steps-list">
+        <div class="guide-step-item">
+          <span class="setup-step-num">1</span>
+          <div>
+            <strong>Kết nối tài khoản (Chỉ làm 1 lần đầu)</strong>
+            <p>Mở tab <strong>Kết nối &amp; Tài khoản</strong> → dán <strong>API Key</strong> và <strong>Cookie Shopee SG</strong> (hoặc bấm <em>Nạp file .json / .txt</em>) rồi bấm <strong>Lưu</strong>. Khi góc trên báo xanh <em>"● Đã kết nối sẵn sàng"</em> là xong.</p>
+          </div>
+        </div>
+        <div class="guide-step-item">
+          <span class="setup-step-num">2</span>
+          <div>
+            <strong>Nhập chủ đề &amp; Bấm "Bắt đầu tìm"</strong>
+            <p>Quay lại tab <strong>Tìm sản phẩm</strong>, chọn nhanh 1 chủ đề gợi ý (VD: <em>Đồ nhà bếp</em>) hoặc gõ bất kỳ sản phẩm nào bạn muốn bán → bấm <strong>🚀 Bắt đầu tìm</strong>. Hệ thống đã bật sẵn cấu hình nhanh &amp; chuẩn nhất.</p>
+          </div>
+        </div>
+        <div class="guide-step-item">
+          <span class="setup-step-num">3</span>
+          <div>
+            <strong>Tải file Excel &amp; Đưa vào Tool Video AI</strong>
+            <p>Chờ vài phút hệ thống tự lọc sản phẩm hoa hồng cao, tải đủ ảnh và dọn sạch mô tả. Xong là bấm <strong>📥 Tải file Excel</strong> (hoặc <em>Mở thư mục lưu</em>) để sử dụng ngay!</p>
+          </div>
+        </div>
+      </div>`
+    );
+  });
+
+  document.getElementById('btnReadinessQuick')?.addEventListener('click', () => {
+    document.getElementById('navApiSettings')?.click();
+  });
+
+  // 1-click quick-pick topic chips for beginners
+  document.querySelectorAll('.quick-niche-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = document.getElementById('agNicheInput');
+      if (!inp) return;
+      inp.value = btn.dataset.quickNiche || '';
+      inp.dataset.userTouched = '1';
+      inp.focus();
+      if (typeof updateAgNicheHint === 'function') updateAgNicheHint();
+    });
+  });
+
+  // Collapsible extra table filters & batch split drawer
+  document.getElementById('btnToggleTableMoreFilters')?.addEventListener('click', (e) => {
+    const drawer = document.getElementById('agTableMoreFiltersDrawer');
+    if (!drawer) return;
+    const isHidden = drawer.classList.toggle('hidden');
+    e.currentTarget.classList.toggle('active', !isHidden);
   });
 
   document.getElementById('btnToggleMoreActions')?.addEventListener('click', (e) => {
@@ -391,53 +446,76 @@
     affPoolInput.value = pools.affiliatePoolText || '';
     updatePoolCounters();
 
-    // Update Global Readiness Pills
+    // Update Global Readiness Pills (keep adv-only so beginners only see the single friendly status pill)
     const pillPtn = document.getElementById('pillPartnerApi');
-    if (ptn.hasKey) {
-      pillPtn.className = 'badge badge-green';
-      pillPtn.textContent = ptn.partnerName ? `Partner API: ${ptn.partnerName}` : 'Partner API: Đã gắn';
-    } else {
-      pillPtn.className = 'badge badge-gray';
-      pillPtn.textContent = 'Partner API: Chưa gắn';
+    if (pillPtn) {
+      if (ptn.hasKey) {
+        pillPtn.className = 'badge badge-green adv-only';
+        pillPtn.textContent = ptn.partnerName ? `Partner API: ${ptn.partnerName}` : 'Partner API: Đã gắn';
+      } else {
+        pillPtn.className = 'badge badge-gray adv-only';
+        pillPtn.textContent = 'Partner API: Chưa gắn';
+      }
     }
 
     const pillOa = document.getElementById('pillOpenApi');
-    if (oa.appId && oa.hasSecret) {
-      pillOa.className = 'badge badge-green';
-      pillOa.textContent = oa.verified ? 'Open API: Đã xác thực' : 'Open API: Đã lưu Key';
-    } else {
-      pillOa.className = 'badge badge-gray';
-      pillOa.textContent = 'Open API: Dự phòng';
+    if (pillOa) {
+      if (oa.appId && oa.hasSecret) {
+        pillOa.className = 'badge badge-green adv-only';
+        pillOa.textContent = oa.verified ? 'Open API: Đã xác thực' : 'Open API: Đã lưu Key';
+      } else {
+        pillOa.className = 'badge badge-gray adv-only';
+        pillOa.textContent = 'Open API: Dự phòng';
+      }
     }
 
     const totalCookies = (pools.storefrontCount || 0) + (pools.affiliateCount || 0);
     const pillCk = document.getElementById('pillAffCookie');
-    if (totalCookies > 0) {
-      pillCk.className = 'badge badge-green';
-      pillCk.textContent = `Cookie SG: ${pools.storefrontCount || 0} cào / ${pools.affiliateCount || 0} HH`;
-    } else {
-      pillCk.className = 'badge badge-orange';
-      pillCk.textContent = 'Cookie SG: 0 (Cần dán Cookie)';
+    if (pillCk) {
+      if (totalCookies > 0) {
+        pillCk.className = 'badge badge-green adv-only';
+        pillCk.textContent = `Cookie SG: ${pools.storefrontCount || 0} cào / ${pools.affiliateCount || 0} HH`;
+      } else {
+        pillCk.className = 'badge badge-orange adv-only';
+        pillCk.textContent = 'Cookie SG: 0 (Cần dán Cookie)';
+      }
     }
 
     const fullyReady = (ptn.hasKey && totalCookies > 0) || (oa.appId && oa.hasSecret);
+    window.__agConnReady = fullyReady;
+
+    const quickReadyBtn = document.getElementById('btnReadinessQuick');
+    if (quickReadyBtn) {
+      if (fullyReady) {
+        quickReadyBtn.className = 'badge badge-green readiness-quick-btn';
+        quickReadyBtn.textContent = `● Đã kết nối (${pools.storefrontCount || 0} tài khoản)`;
+      } else {
+        quickReadyBtn.className = 'badge badge-orange readiness-quick-btn';
+        quickReadyBtn.textContent = '⚠️ Cần kết nối tài khoản →';
+      }
+    }
+
     if (typeof setUiAlert === 'function') {
       if (fullyReady) {
         setUiAlert(
           'apiSettingsAlert',
           'success',
-          `API Shopee sẵn sàng: ${ptn.hasKey ? `Viet69 Partner API (${ptn.partnerName || 'Active'})` : 'Shopee Open API'} · ${pools.storefrontCount || 0} Cookie cào.`
+          `Đã kết nối sẵn sàng (${pools.storefrontCount || 0} tài khoản Shopee SG). Bạn có thể quay lại tab "Tìm sản phẩm" để bắt đầu ngay!`
         );
+        const topAlert = document.getElementById('agStatusAlert');
+        if (topAlert && topAlert.classList.contains('ui-alert-warning')) {
+          topAlert.classList.add('hidden');
+        }
       } else {
         setUiAlert(
           'apiSettingsAlert',
           'warning',
-          'Thiếu cấu hình API/Cookie Shopee SG. Hãy nhập Viet69 Partner API + Cookie SG (hoặc Shopee Open API) rồi bấm Lưu.'
+          'Chưa đủ thông tin kết nối. Hãy điền Bước 1 (API Key) và Bước 2 (Cookie Shopee SG) bên dưới rồi bấm Lưu.'
         );
         setUiAlert(
           'agStatusAlert',
           'warning',
-          'Chưa đủ cấu hình API/Cookie Shopee SG — bấm "Cài đặt API →" để thiết lập trước khi chạy.'
+          'Chưa kết nối tài khoản Shopee SG — bấm "Mở Kết nối & Tài khoản →" để thiết lập 2 bước đơn giản trước khi tìm.'
         );
       }
     }
@@ -1679,7 +1757,10 @@
     const isOptimal =
       kwSrc === 'shopee_turbo' && imgMode === 'first' && s4 === 'image_api' && thr === 8 && bat === 10 && useCache && cleanDesc;
     pill.className = isOptimal ? 'badge badge-green' : 'badge badge-blue';
-    pill.textContent = `${isOptimal ? '⚡ Nhanh nhất' : '⚙️ Tùy chỉnh'}: ${kwLabel} · ${thr}×${bat} · ${s4Label} · ${imgLabel} · ${extrasTxt}`;
+    pill.textContent = isOptimal
+      ? '⚡ Đã bật chế độ tối ưu nhanh nhất'
+      : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${thr}×${bat} · ${imgLabel}`;
+    pill.title = `Chi tiết đang dùng: ${kwLabel} · ${thr}×${bat} lô · ${s4Label} · ${imgLabel} · ${extrasTxt}`;
   }
 
   function syncStyleguideChips() {
@@ -1927,19 +2008,18 @@
     }
     if (!hint) return;
     if (lines.length >= 2) {
-      const parallel = Math.min(lines.length, 10);
-      hint.innerHTML = `⚡ Đã nhập <strong>${lines.length} dòng từ khóa</strong> → chạy trực tiếp <strong>mỗi từ khóa 1 luồng</strong> song song (tối đa ${parallel} luồng cùng lúc · nhấn <code>Ctrl+Enter</code> để chạy ngay).`;
+      hint.innerHTML = `⚡ Đang có <strong>${lines.length} từ khóa</strong> — hệ thống sẽ tìm song song tất cả cùng lúc (nhấn <code>Ctrl+Enter</code> để chạy ngay).`;
       hint.className = 'prod-sub text-green';
       return;
     }
     const single = lines[0] || '';
     const words = single ? single.split(/\s+/).filter(Boolean).length : 0;
     if (single.length >= 65 || words >= 10) {
-      hint.innerHTML = `⚠️ Bạn đang dán chuỗi dài (${words} từ) trên <strong>1 dòng duy nhất</strong> — hãy nhấn <strong>Enter xuống dòng</strong> tách mỗi từ khóa ra 1 dòng để chạy mỗi từ khóa 1 luồng!`;
+      hint.innerHTML = `⚠️ Bạn đang dán đoạn quá dài (${words} từ) trên <strong>1 dòng</strong> — hãy nhấn <strong>Enter xuống dòng</strong> tách riêng từng từ khóa nhé!`;
       hint.className = 'prod-sub text-orange';
     } else {
       hint.innerHTML =
-        '💡 Nhập 1 chủ đề rồi bấm <strong>⚡ Cào từ khóa nhanh</strong> (hoặc chạy thẳng 5 bước), hoặc nhấn <strong>Enter xuống dòng</strong> nhập nhiều từ khóa (mỗi dòng = <strong>1 luồng</strong> · <code>Ctrl+Enter</code> để chạy ngay).';
+        'Nhập 1 chủ đề bất kỳ rồi bấm <strong>Bắt đầu tìm</strong> (nhấn <strong>Enter</strong> xuống dòng nếu muốn nhập sẵn nhiều từ khóa).';
       hint.className = 'prod-sub muted';
     }
   }
@@ -2084,42 +2164,32 @@
     }
 
     const sumEl = document.getElementById('agSummaryText');
+    const topAlertEl = document.getElementById('agStatusAlert');
     if (sumEl) {
-      const qPrefix = qRunning ? `[Hàng đợi ngách ${st.queue.currentIndex || 1}/${st.queue.total || 1}] ` : '';
+      const qPrefix = qRunning ? `[Ngách ${st.queue.currentIndex || 1}/${st.queue.total || 1}] ` : '';
       if (isRunning) {
-        const eng = st.engineUsed ? ` [${st.engineUsed}]` : '';
         const kwCnt = Array.isArray(st.keywords) && st.keywords.length > 0 ? st.keywords.length : 0;
         const kwNote = kwCnt > 0 ? ` (${kwCnt} từ khóa)` : '';
-        const msg = `${qPrefix}AI Agent Turbo${eng} đang chạy song song Bước ${st.currentStep}/5${kwNote}...`;
+        const msg = `${qPrefix}Đang tự động tìm sản phẩm — Bước ${st.currentStep}/5${kwNote}...`;
         sumEl.textContent = msg;
-        setUiAlert('agStatusAlert', 'info', msg, { running: true });
+        if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       } else if (st.status === 'completed') {
         const durTxt = st.elapsedMs ? ` trong ${formatDurationUi(st.elapsedMs)}` : '';
-        const stepsArr = Array.isArray(st.steps) ? st.steps : [];
-        const dOf = (n) => Number(stepsArr.find((x) => x.num === n)?.durationMs) || 0;
-        const sParts = [];
-        if (dOf(1) > 0) sParts.push(`B1: ${formatDurationUi(dOf(1))}`);
-        if (dOf(2) > 0 || dOf(4) > 0) {
-          const par = [];
-          if (dOf(2) > 0) par.push(`B2 ${formatDurationUi(dOf(2))}`);
-          if (dOf(4) > 0) par.push(`B4 ${formatDurationUi(dOf(4))}`);
-          sParts.push(`song song ${par.join(' / ')}`);
-        }
-        const stepNote = sParts.length ? ` (${sParts.join(' · ')})` : '';
-        const msg = `Hoàn tất lô 5 bước${durTxt}${stepNote}! Đã xuất ${Number(st.exportedCount || 0).toLocaleString()} SP (HH > $${st.minUsd} USD = S$${Number(st.minSgd || 1.35).toFixed(2)}) chuẩn flow-video-mau.xlsx.`;
+        const msg = `🎉 Đã xong${durTxt}! Tìm được ${Number(st.exportedCount || 0).toLocaleString()} sản phẩm đạt chuẩn (hoa hồng > $${st.minUsd} USD).`;
         sumEl.textContent = msg;
-        setUiAlert('agStatusAlert', 'success', msg);
+        if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       } else if (st.status === 'error') {
-        const msg = `Lỗi chạy quy trình: ${st.error || 'Không rõ'}`;
+        const msg = `Có lỗi xảy ra: ${st.error || 'Không rõ nguyên nhân'}`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'error', msg);
       } else if (st.status === 'stopped') {
         const durTxt = st.elapsedMs ? ` (đã chạy ${formatDurationUi(st.elapsedMs)})` : '';
-        const msg = `Đã dừng quy trình AI Agent theo yêu cầu${durTxt}.`;
+        const msg = `Đã tạm dừng theo yêu cầu${durTxt}.`;
         sumEl.textContent = msg;
         setUiAlert('agStatusAlert', 'warning', msg);
       } else {
-        setUiAlert('agStatusAlert', 'info', 'Sẵn sàng chạy AI Agent 5 bước. Nhập ngách bên dưới và bấm "Chạy AI Agent 5 Bước".');
+        sumEl.textContent = 'Sẵn sàng — nhập chủ đề ở trên và bấm "Bắt đầu tìm".';
+        if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       }
     }
 
@@ -2202,7 +2272,8 @@
           st.cdpOkCount > 0 || st.apiOkCount > 0
             ? ` · ${st.cdpOkCount > 0 ? `CDP:${st.cdpOkCount}` : ''}${st.cdpOkCount > 0 && st.apiOkCount > 0 ? '+' : ''}${st.apiOkCount > 0 ? `API:${st.apiOkCount}` : ''}`
             : '';
-        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút${thrTxt}${rateTxt}${splitTxt}${rescueTxt}${cacheTxt}`;
+        speedBadge.textContent = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút${rateTxt}${rescueTxt}`;
+        speedBadge.title = `${Number(st.speedPerMin || 0).toLocaleString()} SP/phút${thrTxt}${rateTxt}${splitTxt}${rescueTxt}${cacheTxt}`;
         speedBadge.classList.remove('hidden');
       } else {
         speedBadge.classList.add('hidden');
@@ -2223,6 +2294,13 @@
     }
 
     const grid = document.getElementById('agStepsGrid');
+    const SIMPLE_STEP_TITLES = {
+      1: 'Tìm từ khóa',
+      2: 'Quét sản phẩm',
+      3: 'Lọc hoa hồng',
+      4: 'Tải ảnh & mô tả',
+      5: 'Xuất file Excel',
+    };
     if (grid && Array.isArray(st.steps)) {
       let doneSteps = 0;
       grid.innerHTML = st.steps
@@ -2248,21 +2326,24 @@
             s.status === 'done'
               ? '<span class="emj emj-pop" aria-hidden="true">✅</span> Xong'
               : s.status === 'running'
-              ? '<span class="emj emj-hourglass" aria-hidden="true">⏳</span> Đang chạy'
+              ? '<span class="emj emj-hourglass" aria-hidden="true">⏳</span> Đang làm'
               : s.status === 'error'
               ? '<span class="emj emj-wiggle" aria-hidden="true">❌</span> Lỗi'
               : 'Chờ';
           const durPill =
             Number(s.durationMs) > 0
-              ? `<span class="mono muted" style="font-size:11px;font-weight:600;margin-left:auto;">⏱ ${esc(formatDurationUi(s.durationMs))}</span>`
+              ? `<span class="mono muted" style="font-size:10.5px;font-weight:600;white-space:nowrap;">${esc(formatDurationUi(s.durationMs))}</span>`
               : '';
+          const stepTitle = SIMPLE_STEP_TITLES[s.num] || s.name;
           return `<div class="ag-step-card ${cardCls}">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-              <strong style="font-size:12px;">Bước ${s.num}</strong>
-              ${durPill}
-              <span class="badge ${badgeCls}">${statusLbl}</span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:5px;">
+              <strong style="font-size:11.5px;white-space:nowrap;">Bước ${s.num}</strong>
+              <span class="badge ${badgeCls}" style="white-space:nowrap;">${statusLbl}</span>
             </div>
-            <div style="font-size:12.5px;font-weight:600;line-height:1.35;">${esc(s.name)}</div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
+              <div style="font-size:13px;font-weight:600;line-height:1.35;">${esc(stepTitle)}</div>
+              ${durPill}
+            </div>
             <div class="prod-sub" style="margin-top:4px;">${esc(s.detail || '—')}</div>
           </div>`;
         })
