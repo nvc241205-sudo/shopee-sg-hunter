@@ -2968,6 +2968,10 @@ export async function exportCheckpointPartialResults(db, workspaceId = 'default'
     name: r.title,
     image1: r.image1,
     desc: r.desc,
+    price: Number(r.price) || 0,
+    commission_rate: Number(r.commission_rate) || 0,
+    commission_money: Number(r.commission_money) || 0,
+    commission_usd: Number(r.commission_usd) || 0,
   }));
 
   const buffer = buildImageCheckXlsxBuffer(xlsxRows, { sheetName });
@@ -3110,6 +3114,10 @@ export async function exportFilteredAgentResults(db, workspaceId = 'default', op
       name: r.title || '',
       image1: r.image1 || '',
       desc: finalDesc,
+      price: Number(r.price) || 0,
+      commission_rate: Number(r.commission_rate) || 0,
+      commission_money: Number(r.commission_money) || 0,
+      commission_usd: Number(r.commission_usd) || 0,
     };
   });
 
@@ -3277,6 +3285,10 @@ export async function startAgentBatchQueue(dbOrCtx, opts = {}) {
           name: r.title || '',
           image1: r.image1 || '',
           desc: r.desc || '',
+          price: Number(r.price) || 0,
+          commission_rate: Number(r.commission_rate) || 0,
+          commission_money: Number(r.commission_money) || 0,
+          commission_usd: Number(r.commission_usd) || 0,
         }));
         const combName = `flow-video-sg-queue-all-${formatStamp()}.xlsx`;
         const combPath = path.join(outputDir, combName);

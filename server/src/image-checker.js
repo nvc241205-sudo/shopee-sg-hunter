@@ -861,15 +861,34 @@ export function buildImageCheckXlsxBuffer(rows, { sheetName = 'San pham' } = {})
       .replace(/[\\/?*[\]:]/g, ' ')
       .trim()
       .slice(0, 31) || 'San pham';
+  const toNum = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  };
   const aoa = [
-    ['shopee_url', 'item_id', 'shop_id', 'title', 'images', 'description'],
+    [
+      'shopee_url',
+      'item_id',
+      'shop_id',
+      'title',
+      'images',
+      'description',
+      'price_sgd',
+      'commission_rate',
+      'commission_sgd',
+      'commission_usd',
+    ],
     ...rows.map((r) => [
       String(r.url || ''),
       String(r.item_id || ''),
       String(r.shop_id || ''),
-      String(r.name || ''),
+      String(r.name || r.title || ''),
       String(r.image1 || ''),
       String(r.desc || ''),
+      toNum(r.price ?? r.price_sgd ?? 0),
+      toNum(r.commission_rate ?? 0),
+      toNum(r.commission_money ?? r.commission_sgd ?? 0),
+      toNum(r.commission_usd ?? 0),
     ]),
   ];
 
@@ -898,6 +917,10 @@ export function buildImageCheckXlsxBuffer(rows, { sheetName = 'San pham' } = {})
     '<col min="4" max="4" width="58" customWidth="1"/>' +
     '<col min="5" max="5" width="48" customWidth="1"/>' +
     '<col min="6" max="6" width="60" customWidth="1"/>' +
+    '<col min="7" max="7" width="13" customWidth="1"/>' +
+    '<col min="8" max="8" width="16" customWidth="1"/>' +
+    '<col min="9" max="9" width="16" customWidth="1"/>' +
+    '<col min="10" max="10" width="16" customWidth="1"/>' +
     '</cols>' +
     `<sheetData>${rowsXml}</sheetData></worksheet>`;
 
@@ -942,15 +965,19 @@ export function buildImageCheckCsv(rows) {
     return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [
-    'shopee_url,item_id,shop_id,title,images,description',
+    'shopee_url,item_id,shop_id,title,images,description,price_sgd,commission_rate,commission_sgd,commission_usd',
     ...rows.map((r) =>
       [
         escCsv(r.url || ''),
         escCsv(r.item_id || ''),
         escCsv(r.shop_id || ''),
-        escCsv(r.name || ''),
+        escCsv(r.name || r.title || ''),
         escCsv(r.image1 || ''),
         escCsv(r.desc || ''),
+        escCsv(Number(r.price ?? r.price_sgd ?? 0) || 0),
+        escCsv(Number(r.commission_rate ?? 0) || 0),
+        escCsv(Number(r.commission_money ?? r.commission_sgd ?? 0) || 0),
+        escCsv(Number(r.commission_usd ?? 0) || 0),
       ].join(',')
     ),
   ];
@@ -962,9 +989,13 @@ export function buildImageCheckJson(rows) {
     shopee_url: String(r.url || ''),
     item_id: String(r.item_id || ''),
     shop_id: String(r.shop_id || ''),
-    title: String(r.name || ''),
+    title: String(r.name || r.title || ''),
     images: String(r.image1 || ''),
     description: String(r.desc || ''),
+    price_sgd: Number(r.price ?? r.price_sgd ?? 0) || 0,
+    commission_rate: Number(r.commission_rate ?? 0) || 0,
+    commission_sgd: Number(r.commission_money ?? r.commission_sgd ?? 0) || 0,
+    commission_usd: Number(r.commission_usd ?? 0) || 0,
   }));
   return JSON.stringify(arr, null, 2);
 }

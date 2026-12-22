@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.12.1",
-  "build": 30,
-  "releasedAt": "2026-12-22T08:14:55.919Z",
-  "notes": "Tang toc len 16 luong check hoa hong doc lap (chinh tu do 1-32 luong -> ~450-530 SP/phut) + Bo loc hoa hong toi thieu mac dinh (minUsd=0, lay toan bo SP co hoa hong) va giam man hinh chinh con dung 2 o co ban"
+  "version": "2.12.2",
+  "build": 31,
+  "releasedAt": "2026-12-22T08:18:10.877Z",
+  "notes": "Bo sung 4 cot gia & hoa hong dang so (price_sgd, commission_rate, commission_sgd, commission_usd) vao toan bo file Excel/CSV/JSON xuat ra (giu nguyen 6 cot dau chuan flow-video-mau.xlsx)"
 }
