@@ -3334,6 +3334,10 @@ textarea:focus-visible {
   gap: 12px;
 }
 
+.ag-stepper-grid.is-4-steps {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .ag-step-card {
   padding: 12px 14px;
   border-radius: 10px;

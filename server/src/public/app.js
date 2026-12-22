@@ -1687,7 +1687,11 @@
             <strong class="text-green">${Number(r.commission_money || 0) >= 10 ? '<span class="emj emj-coin" aria-hidden="true">💰</span> ' : ''}${fmtSgd(r.commission_money)}</strong>
             <div class="prod-sub">≈ $${Number(r.commission_usd || 0).toFixed(2)} USD (${Number(r.commission_rate || 0).toFixed(1)}%)</div>
           </td>
-          <td><span class="badge badge-blue">${Number(r.images_count || 1)} ảnh</span><div class="prod-sub">Mô tả: ${Number(r.desc_len || 0)} ký tự</div></td>
+          <td>${
+            Number(r.images_count || 0) > 1 || Number(r.desc_len || 0) > 0
+              ? `<span class="badge badge-blue">${Number(r.images_count || 1)} ảnh</span><div class="prod-sub">Mô tả: ${Number(r.desc_len || 0)} ký tự</div>`
+              : `<span class="badge badge-green">Sẵn sàng</span><div class="prod-sub">${r.image1 ? 'Có ảnh bìa' : 'Bỏ check ảnh'}</div>`
+          }</td>
           <td>
             <div class="btn-group" style="flex-wrap:nowrap;">
               <button type="button" class="btn btn-ghost btn-xs ag-copy-url-btn" data-url="${esc(r.url)}">Copy</button>
@@ -1742,25 +1746,29 @@
     const imgMode = document.getElementById('agImagesMode')?.value || 'first';
     const thr = Number(document.getElementById('agImgThreads')?.value) || 8;
     const bat = Number(document.getElementById('agImgBatchSize')?.value) || 10;
-    const s4 = document.getElementById('agStep4Mode')?.value || 'image_api';
+    const s4 = document.getElementById('agStep4Mode')?.value || 'skip';
     const useCache = document.getElementById('agUseCacheChk')?.checked !== false;
     const cleanDesc = document.getElementById('agCleanDescChk')?.checked !== false;
 
     const kwLabel = kwSrc === 'muse' ? 'Muse AI' : kwSrc === 'hybrid' ? 'Lai Shopee+Muse' : 'Shopee Turbo';
     const imgLabel = imgMode === 'comma' ? 'Dấu phẩy' : imgMode === 'newline' ? 'Xuống dòng' : 'Ảnh đầu';
-    const s4Label = s4 === 'hybrid' ? 'Lai CDP+API' : s4 === 'cdp_direct' ? 'Chỉ CDP' : 'API Ảnh';
-    const extras = [];
-    if (useCache) extras.push('Cache');
-    if (cleanDesc) extras.push('Dọn');
-    const extrasTxt = extras.length ? `${extras.join(' & ')} BẬT` : 'Cache/Dọn TẮT';
+    const s4Label =
+      s4 === 'skip'
+        ? 'Bỏ check ảnh'
+        : s4 === 'hybrid'
+        ? 'Lai CDP+API'
+        : s4 === 'cdp_direct'
+        ? 'Chỉ CDP'
+        : 'Check ảnh API';
 
-    const isOptimal =
-      kwSrc === 'shopee_turbo' && imgMode === 'first' && s4 === 'image_api' && thr === 8 && bat === 10 && useCache && cleanDesc;
+    const isOptimal = kwSrc === 'shopee_turbo' && s4 === 'skip';
     pill.className = isOptimal ? 'badge badge-green' : 'badge badge-blue';
     pill.textContent = isOptimal
-      ? '⚡ Đã bật chế độ tối ưu nhanh nhất'
-      : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${thr}×${bat} · ${imgLabel}`;
-    pill.title = `Chi tiết đang dùng: ${kwLabel} · ${thr}×${bat} lô · ${s4Label} · ${imgLabel} · ${extrasTxt}`;
+      ? '⚡ Siêu tốc: Bỏ check ảnh · Lọc hoa hồng chuẩn'
+      : s4 === 'skip'
+      ? `⚙️ Đang tùy chỉnh: ${kwLabel} · Bỏ check ảnh`
+      : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${s4Label} (${thr}×${bat}) · ${imgLabel}`;
+    pill.title = `Chi tiết đang dùng: ${kwLabel} · ${s4Label} · Lọc HH chuẩn (lô 6 SP) · ${imgLabel} · Cache:${useCache ? 'BẬT' : 'TẮT'} · Dọn mô tả:${cleanDesc ? 'BẬT' : 'TẮT'}`;
   }
 
   function syncStyleguideChips() {
@@ -1776,7 +1784,7 @@
     document.querySelectorAll('#agSpeedModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.speedMode === spdVal);
     });
-    const s4Val = document.getElementById('agStep4Mode')?.value || 'image_api';
+    const s4Val = document.getElementById('agStep4Mode')?.value || 'skip';
     document.querySelectorAll('#agStep4ModeChips .ui-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.step4Mode === s4Val);
     });
@@ -1809,7 +1817,7 @@
     setVal('agKwSource', 'shopee_turbo');
     setVal('agImagesMode', 'first');
     setVal('agSpeedPreset', 'max');
-    setVal('agStep4Mode', 'image_api');
+    setVal('agStep4Mode', 'skip');
     setVal('agImgThreads', 8);
     setVal('agImgBatchSize', 10);
     setVal('agLimitPerKw', 300);
@@ -2059,7 +2067,7 @@
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
-      setIfEmptyOrBoot('agStep4Mode', cfg.step4Mode || 'image_api');
+      setIfEmptyOrBoot('agStep4Mode', cfg.step4Mode || 'skip');
       setIfEmptyOrBoot('agCdpBrowsersInput', Number(cfg.cdpBrowsers) || 10);
       setIfEmptyOrBoot('agCdpTabsInput', Number(cfg.cdpTabsPerBrowser) || 2);
       const epEl = document.getElementById('agImageEndpointsInput');
@@ -2170,7 +2178,10 @@
       if (isRunning) {
         const kwCnt = Array.isArray(st.keywords) && st.keywords.length > 0 ? st.keywords.length : 0;
         const kwNote = kwCnt > 0 ? ` (${kwCnt} từ khóa)` : '';
-        const msg = `${qPrefix}Đang tự động tìm sản phẩm — Bước ${st.currentStep}/5${kwNote}...`;
+        const isSkipImg = st.step4Mode === 'skip' || (Array.isArray(st.steps) && st.steps.some((x) => x.num === 4 && x.status === 'skipped'));
+        const totalStepsNum = isSkipImg ? 4 : 5;
+        const displayStepNum = isSkipImg && Number(st.currentStep) >= 5 ? 4 : Math.min(totalStepsNum, Number(st.currentStep) || 1);
+        const msg = `${qPrefix}Đang tự động tìm sản phẩm — Bước ${displayStepNum}/${totalStepsNum}${kwNote}...`;
         sumEl.textContent = msg;
         if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       } else if (st.status === 'completed') {
@@ -2302,10 +2313,13 @@
       5: 'Xuất file Excel',
     };
     if (grid && Array.isArray(st.steps)) {
+      const visibleSteps = st.steps.filter((s) => !(s.num === 4 && (s.status === 'skipped' || st.step4Mode === 'skip')));
+      grid.classList.toggle('is-4-steps', visibleSteps.length === 4);
       let doneSteps = 0;
-      grid.innerHTML = st.steps
-        .map((s) => {
+      grid.innerHTML = visibleSteps
+        .map((s, idx) => {
           if (s.status === 'done') doneSteps++;
+          const displayNum = idx + 1;
           const cardCls =
             s.status === 'done'
               ? 'is-done'
@@ -2337,7 +2351,7 @@
           const stepTitle = SIMPLE_STEP_TITLES[s.num] || s.name;
           return `<div class="ag-step-card ${cardCls}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:5px;">
-              <strong style="font-size:11.5px;white-space:nowrap;">Bước ${s.num}</strong>
+              <strong style="font-size:11.5px;white-space:nowrap;">Bước ${displayNum}</strong>
               <span class="badge ${badgeCls}" style="white-space:nowrap;">${statusLbl}</span>
             </div>
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
@@ -2350,7 +2364,8 @@
         .join('');
       const prog = document.getElementById('agProgressFill');
       if (prog) {
-        const pct = st.status === 'completed' ? 100 : Math.min(100, Math.round((doneSteps / 5) * 100));
+        const denom = Math.max(1, visibleSteps.length);
+        const pct = st.status === 'completed' ? 100 : Math.min(100, Math.round((doneSteps / denom) * 100));
         prog.style.width = `${pct}%`;
       }
     }
@@ -2443,7 +2458,7 @@
       img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 8)),
       img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 10)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',
-      step4_mode: document.getElementById('agStep4Mode')?.value || 'image_api',
+      step4_mode: document.getElementById('agStep4Mode')?.value || 'skip',
       cdp_browsers: Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10)),
       cdp_tabs: Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2)),
       image_api_endpoints: String(document.getElementById('agImageEndpointsInput')?.value || '').trim(),

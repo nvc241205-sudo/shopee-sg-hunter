@@ -84,7 +84,7 @@ const DEFAULT_PIPELINE_CFG = {
   imgConcurrency: 8,
   imgBatchSize: 10,
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
-  step4Mode: 'image_api', // 'image_api' (fastest & safest, cookie='') | 'hybrid' | 'cdp_direct'
+  step4Mode: 'skip', // 'skip' (DEFAULT: skip Step 4 image check & export immediately!) | 'image_api' | 'hybrid' | 'cdp_direct'
   cdpBrowsers: 10, // up to 20 parallel persistent Chrome/Edge CDP slots (32GB RAM ready!)
   cdpTabsPerBrowser: 2, // 1..4 concurrent tabs per browser
   imageApiEndpoints: [IMAGE_API_URL],
@@ -126,7 +126,7 @@ function createEmptyAgentRun() {
       { num: 1, name: 'Tìm từ khóa (Shopee SG Turbo)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 3, name: 'Lọc Hoa hồng > 1 USD (SGD)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
-      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'skipped', detail: 'Đã bỏ qua (xuất thẳng Excel)', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 5, name: 'Xuất file Excel Video AI (San pham)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
     ],
     batchTiming: {
@@ -901,8 +901,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   const engineMode = ['auto', 'openapi', 'partner_api', 'affiliate_cookie'].includes(opts.engine_mode || opts.engineMode)
     ? opts.engine_mode || opts.engineMode
     : savedCfg.engineMode || 'auto';
-  const rawStep4Mode = opts.step4_mode || opts.step4Mode || savedCfg.step4Mode || 'image_api';
-  const step4Mode = ['hybrid', 'cdp_direct', 'image_api'].includes(rawStep4Mode) ? rawStep4Mode : 'image_api';
+  const rawStep4Mode =
+    opts.skip_step4 === true || opts.skip_images === true
+      ? 'skip'
+      : opts.step4_mode || opts.step4Mode || savedCfg.step4Mode || 'skip';
+  const step4Mode = ['skip', 'hybrid', 'cdp_direct', 'image_api'].includes(rawStep4Mode) ? rawStep4Mode : 'skip';
+  const skipStep4Images = step4Mode === 'skip';
   const cdpBrowsers = Math.min(20, Math.max(1, Number(opts.cdp_browsers ?? opts.cdpBrowsers ?? savedCfg.cdpBrowsers ?? 10) || 10));
   const cdpTabsPerBrowser = Math.min(4, Math.max(1, Number(opts.cdp_tabs ?? opts.cdpTabsPerBrowser ?? savedCfg.cdpTabsPerBrowser ?? 2) || 2));
   const imageApiEndpoints = parseImageApiEndpoints(
@@ -969,7 +973,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       { num: 1, name: step1Name, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 3, name: `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
-      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: skipStep4Images ? 'skipped' : 'pending', detail: skipStep4Images ? 'Đã bỏ qua (xuất thẳng Excel)' : '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 5, name: `Xuất Excel Video AI (sheet "${sheetName}")`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
     ],
     batchTiming: {
@@ -1317,7 +1321,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           ? ` · ${verifiedCertCount}/${crawlCookies.length} nick có AC_CERT_D`
           : '';
       logAgent(
-        `⚡ Streaming B2+B3+B4: [${engineUsed}] · ${kwConcurrency} luồng từ khóa (${crawlCookies.length} Cookie|Proxy chia tách độc lập${certTag}) · B4 gom lô ${imgConcurrency}×${imgBatchSize} (không gửi Cookie sang API ảnh → bảo vệ nick 100%)${priceRangeNote} · Cache sẵn: ${assetCache.size.toLocaleString()} SP.`,
+        skipStep4Images
+          ? `⚡ Quy trình 4 Bước Siêu Tốc: [${engineUsed}] · ${kwConcurrency} luồng từ khóa (${crawlCookies.length} Cookie|Proxy${certTag}) · BỎ bước check ảnh (xuất thẳng Excel sau Bước 3 lọc HH)${priceRangeNote}.`
+          : `⚡ Streaming B2+B3+B4: [${engineUsed}] · ${kwConcurrency} luồng từ khóa (${crawlCookies.length} Cookie|Proxy chia tách độc lập${certTag}) · B4 gom lô ${imgConcurrency}×${imgBatchSize} (không gửi Cookie sang API ảnh → bảo vệ nick 100%)${priceRangeNote} · Cache sẵn: ${assetCache.size.toLocaleString()} SP.`,
         'info'
       );
       if (engineUsed === 'partner_api' && crawlCookies.length > 0 && verifiedCertCount === 0) {
@@ -1329,13 +1335,17 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       setStepStatus(2, 'running', `${kwDoneCount}/${keywords.length} từ khóa (${engineUsed} · ${kwConcurrency} luồng)`);
       setStepStatus(3, 'running', `Lọc live HH > S$${minSgd.toFixed(2)}${priceRangeNote}...`);
-      setStepStatus(
-        4,
-        'running',
-        enriched.length > 0
-          ? `${doneAssets}/${qualifiedCount} SP (đã giữ ${enriched.length} SP từ checkpoint)`
-          : `Chờ SP đạt chuẩn (${imgConcurrency}×${imgBatchSize} lô + Cookie)...`
-      );
+      if (skipStep4Images) {
+        setStepStatus(4, 'skipped', 'Đã bỏ bước check ảnh — xuất thẳng sau Bước 3');
+      } else {
+        setStepStatus(
+          4,
+          'running',
+          enriched.length > 0
+            ? `${doneAssets}/${qualifiedCount} SP (đã giữ ${enriched.length} SP từ checkpoint)`
+            : `Chờ SP đạt chuẩn (${imgConcurrency}×${imgBatchSize} lô + Cookie)...`
+        );
+      }
 
       // Lightweight async notifier to wake idle Step 4 workers instantaneously
       let waiters = [];
@@ -1359,8 +1369,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       let cacheFlushCounter = 0;
       const imgCookieFails = new Map();
-      const useImageApiEngine = step4Mode === 'hybrid' || step4Mode === 'image_api';
-      const useCdpEngine = step4Mode === 'hybrid' || step4Mode === 'cdp_direct';
+      const useImageApiEngine = !skipStep4Images && (step4Mode === 'hybrid' || step4Mode === 'image_api');
+      const useCdpEngine = !skipStep4Images && (step4Mode === 'hybrid' || step4Mode === 'cdp_direct');
 
       // Independent adaptive throttle per Image API endpoint so multiple endpoints scale linearly!
       const perEndpointReqThreads = Math.max(1, Math.ceil(imgConcurrency / imageApiEndpoints.length));
@@ -1433,7 +1443,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
         const finalItemId = String(prod.item_id || asset?.item_id || parsed.item_id || '');
         const image1 = formatImagesCell(finalImages, imagesMode);
 
-        if (url && image1) {
+        if (url && (image1 || skipStep4Images)) {
           if (asset?.cached) agentRun.cacheHits++;
           else if (sourceTag === 'cdp') agentRun.cdpOkCount++;
           else agentRun.apiOkCount++;
@@ -1446,10 +1456,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             commission_rate: prod.commission_rate,
             commission_money: prod.commission_money,
             commission_usd: prod.commission_usd,
-            image1,
+            image1: image1 || '',
             images_count: finalImages.length,
             desc: finalDesc,
-            asset_ok: Boolean(asset?.ok),
+            asset_ok: skipStep4Images ? true : Boolean(asset?.ok),
             cached: Boolean(asset?.cached),
           });
           agentRun.assetsOkCount = enriched.length;
@@ -1689,23 +1699,58 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       };
 
       const step4Promises = [];
-      if (useImageApiEngine) {
-        let globalWIdx = 0;
-        for (const epEntry of endpointThrottles) {
-          const poolSize = epEntry.throttle.hardCap;
-          for (let i = 0; i < poolSize; i++) {
-            const idx = globalWIdx++;
-            step4Promises.push(assetWorker(idx, epEntry));
+      if (skipStep4Images) {
+        // Instant 0ms pass-through consumer: skips Step 4 Image API/CDP completely & uses Step 2 data (+ 0ms local cache if available)
+        const skipStep4Worker = async () => {
+          while (!agentRun.stopRequested) {
+            if (maxVideos > 0 && agentRun.assetsOkCount >= maxVideos) break;
+            const batchProds = popBestAssetBatch(50);
+            if (!batchProds.length) {
+              if (step2Done) break;
+              await waitForQueueOrEnd();
+              continue;
+            }
+            for (const prod of batchProds) {
+              if (agentRun.stopRequested) break;
+              if (maxVideos > 0 && agentRun.assetsOkCount >= maxVideos) break;
+              inFlightProducts.add(prod);
+              const url = String(prod.url || (prod.shop_id ? `https://shopee.sg/product/${prod.shop_id}/${prod.item_id}` : '')).trim();
+              const parsed = extractShopAndItemFromUrl(url);
+              const itemIdKey = String(prod.item_id || parsed.item_id || '');
+              const cachedAsset = useAssetCache && itemIdKey ? assetCache.get(itemIdKey) : null;
+              const fallbackAsset = cachedAsset || {
+                ok: true,
+                cached: false,
+                images: prod.image_url ? [prod.image_url] : [],
+                description: '',
+                title: prod.name || '',
+              };
+              recordSingleProductOutcome(prod, fallbackAsset, url, parsed, itemIdKey, 'skip');
+            }
+            refreshRunSpeedMetrics(agentRun, enriched.length);
+            maybeSaveCheckpoint(false);
+          }
+        };
+        step4Promises.push(skipStep4Worker());
+      } else {
+        if (useImageApiEngine) {
+          let globalWIdx = 0;
+          for (const epEntry of endpointThrottles) {
+            const poolSize = epEntry.throttle.hardCap;
+            for (let i = 0; i < poolSize; i++) {
+              const idx = globalWIdx++;
+              step4Promises.push(assetWorker(idx, epEntry));
+            }
           }
         }
-      }
-      if (useCdpEngine) {
-        step4Promises.push(startCdpStep4Workers());
-      }
-      if (!step4Promises.length) {
-        // Safety net: always have at least 1 Image API pool if neither was configured
-        for (let i = 0; i < endpointThrottles[0].throttle.hardCap; i++) {
-          step4Promises.push(assetWorker(i, endpointThrottles[0]));
+        if (useCdpEngine) {
+          step4Promises.push(startCdpStep4Workers());
+        }
+        if (!step4Promises.length) {
+          // Safety net: always have at least 1 Image API pool if neither was configured
+          for (let i = 0; i < endpointThrottles[0].throttle.hardCap; i++) {
+            step4Promises.push(assetWorker(i, endpointThrottles[0]));
+          }
         }
       }
       step4PromiseRef = Promise.all(step4Promises);
@@ -1759,7 +1804,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             : Number(partnerMaxProducts) >= 200
             ? 2
             : 3;
-        const COMM_BATCH_SIZE = 90;
+        // Viet69 Partner API `/api/partner/check-commission` has a hard SG liveness bug at >= 7 items/request
+        // (returning false `is_dead_link: true`, `commission_rate: 0` for the entire batch), while `<= 6` items/request
+        // passes 100% accurately! Keep COMM_BATCH_SIZE = 6 + auto-quarantine silent-dead Affiliate cookies (`checked === 0`).
+        const COMM_BATCH_SIZE = 6;
+        const deadCommCookies = new Set();
+        let commCookieCursor = 0;
+        let commBatchesLogged = 0;
+        let commAggChecked = 0;
+        let commAggWithComm = 0;
+        let commAggQualified = 0;
         // Conservative mathematical floor: even at 45% commission, items priced below minSgd/0.45 cannot pass Step 3!
         const minFeasiblePriceSgd = minSgd > 0 ? Math.round((minSgd / 0.45) * 100) / 100 : 0;
 
@@ -1815,7 +1869,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           setStepStatus(
             3,
             'running',
-            `${qualifiedCount} SP đạt > $${minUsd} USD (đã check HH: ${commCheckedTotal + commCacheHits} · đẩy sang B4)`
+            `${qualifiedCount} SP đạt > $${minUsd} USD (đã check HH: ${commCheckedTotal + commCacheHits}${skipStep4Images ? '' : ' · đẩy sang B4'})`
           );
         };
 
@@ -1824,17 +1878,17 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           'info'
         );
 
-        // ---- PHASE 2C WORKERS: Large-Batch check-commission (high-priority slots on shared 4-slot semaphore) ----
+        // ---- PHASE 2C WORKERS: Accurate 6-item Batch check-commission (with dead-cookie quarantine & false-dead guard) ----
         const runCommBatchWorker = async (commWorkerIdx) => {
           while (!agentRun.stopRequested && !stopProducingEarly) {
             const enoughFull = commPendingQueue.length >= COMM_BATCH_SIZE;
             const enoughEarly =
-              commPendingQueue.length >= 30 && oldestCommQueuedAt > 0 && Date.now() - oldestCommQueuedAt >= 2500;
+              commPendingQueue.length >= 3 && oldestCommQueuedAt > 0 && Date.now() - oldestCommQueuedAt >= 1200;
             const drainTail = searchPhaseDone && commPendingQueue.length > 0;
 
             if (!enoughFull && !enoughEarly && !drainTail) {
               if (searchPhaseDone) break;
-              await waitForCommQueue(1200);
+              await waitForCommQueue(1000);
               continue;
             }
 
@@ -1842,16 +1896,18 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             if (!batch.length) continue;
             if (!commPendingQueue.length) oldestCommQueuedAt = 0;
 
-            const commCookiePool = rawAffCookies.length
+            const basePool = rawAffCookies.length
               ? rawAffCookies
               : crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+            const commCookiePool = basePool.filter((c) => !deadCommCookies.has(c));
             if (!commCookiePool.length) {
               // Put batch back so remaining keywords can be preserved in checkpoint
               commPendingQueue.unshift(...batch);
               break;
             }
-            const effCommWorkers = Math.min(keyCap, commCookiePool.length);
-            const commSlice = partitionCookiesForWorker(commCookiePool, commWorkerIdx, effCommWorkers);
+            // Pick 1 exact cookie per request (round-robin) so a silent-dead cookie is isolated with 100% accuracy!
+            const pickedCookie = commCookiePool[(commCookieCursor++) % commCookiePool.length];
+            const commSlice = [pickedCookie];
             const priceByItemId = new Map(batch.map((p) => [String(p.item_id), Number(p.price) || 0]));
 
             let commRes = null;
@@ -1887,19 +1943,19 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             if (commErr) {
               const msg = String(commErr?.message || commErr);
               const is418 = /gate\s*418|http\s*418|418\s+ở\s+sg|90309999|captcha/i.test(msg);
-              if (is418 && !rawAffCookies.length) {
-                for (const fc of commSlice) deadCrawlCookies.add(fc);
-                const remAlive = crawlCookies.filter((c) => !deadCrawlCookies.has(c));
+              if (is418) {
+                deadCommCookies.add(pickedCookie);
+                if (!rawAffCookies.length) deadCrawlCookies.add(pickedCookie);
+                const remAlive = basePool.filter((c) => !deadCommCookies.has(c) && !deadCrawlCookies.has(c));
                 if (remAlive.length > 0) {
                   commPendingQueue.push(...batch);
                   notifyCommWorkers();
                   logAgent(
-                    `  🛡️ [Pha 2C] Nick [${commSlice.map((c) => extractSpcUFromCookieLine(c)).join(', ')}] dính 418 khi check HH → cách ly, chuyển lô ${batch.length} SP sang ${remAlive.length} nick sống!`,
+                    `  🛡️ [Lọc HH] Nick [${extractSpcUFromCookieLine(pickedCookie)}] dính 418 → cách ly, chuyển ${batch.length} SP sang ${remAlive.length} nick sống!`,
                     'warn'
                   );
                   continue;
                 }
-                // All cookies dead -> roll back unfinished batch keywords into checkpoint & pause
                 for (const p of batch) {
                   if (p.keyword) doneKeywords.delete(p.keyword);
                 }
@@ -1915,12 +1971,53 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 }
                 break;
               }
-              logAgent(`  ⚠️ [Pha 2C] Lỗi check HH lô ${batch.length} SP: ${msg}`, 'warn');
+              logAgent(`  ⚠️ [Lọc HH] Lỗi check HH lô ${batch.length} SP: ${msg}`, 'warn');
               continue;
             }
 
             if (!commRes) continue;
             const rMap = commRes.resultMap || new Map();
+            const sum = commRes.summary || {};
+
+            // GUARD 1: Silent-dead Affiliate cookie (`HTTP 200` but `checked === 0`, `results: {}`) -> quarantine & retry!
+            if (batch.length > 0 && Number(sum.checkedCount || 0) === 0 && rMap.size === 0) {
+              deadCommCookies.add(pickedCookie);
+              const remAlive = basePool.filter((c) => !deadCommCookies.has(c));
+              const spcId = extractSpcUFromCookieLine(pickedCookie) || `#${commWorkerIdx + 1}`;
+              if (remAlive.length > 0) {
+                const retryable = batch.filter((p) => (p._commRetries || 0) < 2).map((p) => ({ ...p, _commRetries: (p._commRetries || 0) + 1 }));
+                if (retryable.length) {
+                  commPendingQueue.push(...retryable);
+                  notifyCommWorkers();
+                }
+                logAgent(
+                  `  🛡️ [Lọc HH] Nick [${spcId}] không trả kết quả Affiliate (checked=0) → tự cách ly khỏi bước lọc HH, chuyển ${retryable.length} SP sang ${remAlive.length} nick sống!`,
+                  'warn'
+                );
+                continue;
+              }
+              logAgent(`  ⚠️ [Lọc HH] Nick [${spcId}] trả checked=0 và không còn nick Affiliate dự phòng!`, 'warn');
+              continue;
+            }
+
+            // GUARD 2: False-dead liveness storm (`100%` of batch flagged `is_dead_link: true` with 0 commission) -> split & retry without poisoning cache!
+            if (
+              batch.length >= 4 &&
+              Number(sum.deadLinkCount || 0) >= batch.length &&
+              Number(sum.withCommissionCount || 0) === 0 &&
+              !batch[0]._commSplitRetried
+            ) {
+              const reQueued = batch.map((p) => ({ ...p, _commSplitRetried: true }));
+              const half = Math.ceil(reQueued.length / 2);
+              commPendingQueue.unshift(...reQueued.slice(0, half), ...reQueued.slice(half));
+              notifyCommWorkers();
+              logAgent(
+                `  🛡️ [Lọc HH] Phát hiện API báo ảo 100% link chết (${batch.length}/${batch.length} SP) → tự tách nhỏ & thử lại không ghi rác vào Cache!`,
+                'warn'
+              );
+              continue;
+            }
+
             let batchWithComm = 0;
             let batchQualified = 0;
             const cacheEntries = [];
@@ -1941,17 +2038,22 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                   : 0;
 
               commCheckedTotal++;
-              const cacheObj = {
-                item_id: id,
-                shop_id: p.shop_id || hit?.shop_id || '',
-                commission_rate: rate,
-                seller_commission_rate: sellerRate,
-                shopee_commission_rate: shopeeRate,
-                offer_link: offerLink,
-                updated_at: Date.now(),
-              };
-              commCache.set(id, cacheObj);
-              cacheEntries.push(cacheObj);
+              // Only cache positive rates OR genuinely verified zero-commission items (NEVER cache false dead/error links!)
+              const trustworthyResult =
+                rate > 0 || (hit && hit.checked !== false && !hit.is_dead_link && !hit.is_error_link);
+              if (trustworthyResult) {
+                const cacheObj = {
+                  item_id: id,
+                  shop_id: p.shop_id || hit?.shop_id || '',
+                  commission_rate: rate,
+                  seller_commission_rate: sellerRate,
+                  shopee_commission_rate: shopeeRate,
+                  offer_link: offerLink,
+                  updated_at: Date.now(),
+                };
+                commCache.set(id, cacheObj);
+                cacheEntries.push(cacheObj);
+              }
 
               if (rate > 0) {
                 batchWithComm++;
@@ -1977,7 +2079,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
             if (cacheEntries.length) {
               pendingCommCacheWrites.push(...cacheEntries);
-              if (pendingCommCacheWrites.length >= 120) {
+              if (pendingCommCacheWrites.length >= 60) {
                 flushPendingCommCache().catch(() => {});
               }
             }
@@ -1993,10 +2095,19 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             maybeSaveCheckpoint(true);
             updateTurboStep2And3Cards();
 
-            logAgent(
-              `  💰 [Pha 2C] Check HH lô ${batch.length} SP sạch xong trong ${(commElapsedMs / 1000).toFixed(1)}s → ${batchWithComm} có HH · +${batchQualified} đạt > $${minUsd} USD (đẩy thẳng sang B4)`,
-              'ok'
-            );
+            commBatchesLogged++;
+            commAggChecked += batch.length;
+            commAggWithComm += batchWithComm;
+            commAggQualified += batchQualified;
+            if (commBatchesLogged % 5 === 0 || (searchPhaseDone && commPendingQueue.length === 0)) {
+              logAgent(
+                `  💰 [Lọc HH] Đã kiểm tra +${commAggChecked} SP (${(commElapsedMs / 1000).toFixed(1)}s/lô 6 SP) → ${commAggWithComm} có HH · +${commAggQualified} đạt > $${minUsd} USD (tổng đạt: ${qualifiedCount} SP)`,
+                'ok'
+              );
+              commAggChecked = 0;
+              commAggWithComm = 0;
+              commAggQualified = 0;
+            }
 
             if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
               stopProducingEarly = true;
@@ -2005,6 +2116,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             }
           }
         };
+
+        const searchWorkerCount = Math.min(keyCap, searchBatchQueue.length);
 
         // ---- PHASE 2A + 2B WORKERS: Multi-Keyword Fast Search (checkCommission: false) + 0ms RAM Pre-Filter ----
         const runSearchBatchWorker = async (workerIdx) => {
@@ -2023,8 +2136,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             }
 
             const { kws: batchKws, retries } = task;
-            const effSearchWorkers = Math.min(keyCap, aliveNow.length);
-            const workerCookies = partitionCookiesForWorker(aliveNow, workerIdx, effSearchWorkers);
+            const effSearchWorkers = Math.max(1, Math.min(searchWorkerCount, keyCap, aliveNow.length));
+            const workerCookies =
+              Array.isArray(task.overrideCookies) && task.overrideCookies.length
+                ? task.overrideCookies
+                : partitionCookiesForWorker(aliveNow, workerIdx, effSearchWorkers);
             const kwLabel = batchKws.length > 1 ? `${batchKws.length} từ khóa (${batchKws.join(', ')})` : `"${batchKws[0]}"`;
             logAgent(`  [Pha 2A · luồng #${workerIdx + 1}] Quét nhanh ${kwLabel}...`, 'info');
 
@@ -2135,6 +2251,23 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             }
 
             if (searchItems === null) continue; // split batch already re-queued
+
+            // If 0 results returned on a subset of cookies, retry once with the remaining live cookies before marking done
+            if (
+              !agentRun.stopRequested &&
+              !netFailed &&
+              !hit418Gate &&
+              searchItems.length === 0 &&
+              retries === 0 &&
+              aliveNow.length > workerCookies.length
+            ) {
+              const otherCookies = aliveNow.filter((c) => !workerCookies.includes(c));
+              if (otherCookies.length > 0) {
+                searchBatchQueue.push({ kws: batchKws, retries: 1, overrideCookies: otherCookies });
+                logAgent(`  🔄 [Pha 2A] ${kwLabel} trả 0 SP trên nick hiện tại → tự thử lại bằng ${otherCookies.length} nick khác!`, 'warn');
+                continue;
+              }
+            }
 
             if (!agentRun.stopRequested && !netFailed && !hit418Gate) {
               for (const k of batchKws) doneKeywords.add(k);
@@ -2254,7 +2387,6 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           }
         };
 
-        const searchWorkerCount = Math.min(keyCap, searchBatchQueue.length);
         const commWorkerCount = Math.min(keyCap, Math.max(1, rawAffCookies.length || crawlCookies.length));
         const commWorkersPromise = Promise.all(
           Array.from({ length: commWorkerCount }, (_, cIdx) => runCommBatchWorker(cIdx))
@@ -2430,6 +2562,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
 
       // ---- WAVE 2 AUTO-RESCUE FOR FAILED/TIMED-OUT STEP 4 PRODUCTS ----
       if (
+        !skipStep4Images &&
         !agentRun.stopRequested &&
         failedProducts.length > 0 &&
         (maxVideos === 0 || enriched.length < maxVideos)
@@ -2632,11 +2765,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           : agentRun.cdpOkCount > 0
           ? ` · CDP:${agentRun.cdpOkCount}`
           : '';
-      setStepStatus(
-        4,
-        'done',
-        `${readyForVideo.length}/${denomQual} SP đậu (${agentRun.imgSuccessRate}%${engDoneNote}${rescueSummary}${failedSummary} · ${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
-      );
+      if (skipStep4Images) {
+        setStepStatus(4, 'skipped', `Đã bỏ qua — xuất thẳng ${readyForVideo.length} SP`);
+      } else {
+        setStepStatus(
+          4,
+          'done',
+          `${readyForVideo.length}/${denomQual} SP đậu (${agentRun.imgSuccessRate}%${engDoneNote}${rescueSummary}${failedSummary} · ${agentRun.speedPerMin} SP/phút${agentRun.cacheHits ? ` · ${agentRun.cacheHits} cache` : ''})`
+        );
+      }
 
       if (!readyForVideo.length) {
         throw new Error('Bước 4 không lấy được ảnh hợp lệ cho sản phẩm nào.');
@@ -2679,13 +2816,18 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       const b5Dur = agentRun.steps.find((s) => s.num === 5)?.durationMs || 0;
       const stepParts = [];
       if (b1Dur > 0) stepParts.push(`B1: ${formatDurationVi(b1Dur)}`);
-      if (b2Dur > 0 || b4Dur > 0) {
-        const parBits = [];
-        if (b2Dur > 0) parBits.push(`B2 ${formatDurationVi(b2Dur)}`);
-        if (b4Dur > 0) parBits.push(`B4 ${formatDurationVi(b4Dur)}`);
-        stepParts.push(`song song: ${parBits.join(' / ')}`);
+      if (skipStep4Images) {
+        if (b2Dur > 0) stepParts.push(`B2+B3 lọc HH: ${formatDurationVi(b2Dur)}`);
+        if (b5Dur > 0) stepParts.push(`Xuất Excel: ${formatDurationVi(b5Dur)}`);
+      } else {
+        if (b2Dur > 0 || b4Dur > 0) {
+          const parBits = [];
+          if (b2Dur > 0) parBits.push(`B2 ${formatDurationVi(b2Dur)}`);
+          if (b4Dur > 0) parBits.push(`B4 ${formatDurationVi(b4Dur)}`);
+          stepParts.push(`song song: ${parBits.join(' / ')}`);
+        }
+        if (b5Dur > 0) stepParts.push(`B5: ${formatDurationVi(b5Dur)}`);
       }
-      if (b5Dur > 0) stepParts.push(`B5: ${formatDurationVi(b5Dur)}`);
       const stepBreakdown = stepParts.join(' · ');
       const avgBatchNote =
         agentRun.batchTiming?.imgBatchesDone > 0

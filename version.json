@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.11.0",
-  "build": 28,
-  "releasedAt": "2026-12-21T01:48:23.184Z",
-  "notes": "Thiet ke lai giao dien sieu toi gian cho nguoi moi: gom man hinh chinh con dung 3 o co ban + 5 goi y chon nhanh + nut Huong dan 3 buoc, bo lap thong bao, rut gon tab Ket noi & Tai khoan thanh 2 buoc de hieu va thu gon tat ca cai dat chuyen sau"
+  "version": "2.12.0",
+  "build": 29,
+  "releasedAt": "2026-12-22T08:04:04.841Z",
+  "notes": "Sua triet de loi loc hoa hong Pha 2C (ha lo ve chuan 6 SP/luot chong loi bao ao is_dead_link cua Viet69, tu cach ly nick chet Affiliate checked=0, khong dau doc Cache 0%) va Bo buoc check anh mac dinh (quy trinh 4 buoc xuat thang Excel sieu toc)"
 }

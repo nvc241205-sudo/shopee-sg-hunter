@@ -386,6 +386,10 @@ export async function partnerCheckCommission({
       offer_link: String(hit.offer_link || hit.short_link || ''),
       url: hit.product_link || hit.link || (shopId ? `https://shopee.sg/product/${shopId}/${itemId}` : ''),
       note: String(hit.note || ''),
+      checked: hit.checked !== false,
+      is_dead_link: Boolean(hit.is_dead_link),
+      is_error_link: Boolean(hit.is_error_link),
+      is_sold_out: Boolean(hit.is_sold_out),
     });
   };
 
@@ -399,10 +403,32 @@ export async function partnerCheckCommission({
     }
   }
 
+  let deadLinkCount = 0;
+  let errorLinkCount = 0;
+  let withCommissionCount = 0;
+  for (const v of resultMap.values()) {
+    if (v.is_dead_link) deadLinkCount++;
+    if (v.is_error_link) errorLinkCount++;
+    if (v.commission_rate > 0) withCommissionCount++;
+  }
+  const rawSummary = data.summary && typeof data.summary === 'object' ? data.summary : {};
+  const checkedCount =
+    rawSummary.checked !== undefined && rawSummary.checked !== null
+      ? Number(rawSummary.checked) || 0
+      : resultMap.size;
+
   return {
     ok: true,
     blocked: Boolean(data.blocked),
     message: data.message || '',
+    summary: {
+      requestedItems: Number(rawSummary.requested_items ?? (items.length || links.length)) || 0,
+      checkedCount,
+      withCommissionCount,
+      deadLinkCount,
+      errorLinkCount,
+      source: String(rawSummary.source || ''),
+    },
     resultMap,
   };
 }

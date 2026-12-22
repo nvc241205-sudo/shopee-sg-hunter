@@ -116,9 +116,9 @@
       <div class="card ui-card-spacious" style="margin-bottom:18px;">
         <div class="card-head" style="margin-bottom:14px;">
           <div>
-            <h2 class="ui-h2">Tìm sản phẩm Shopee SG làm Video AI</h2>
+            <h2 class="ui-h2">Tìm sản phẩm Shopee SG hoa hồng cao</h2>
             <p class="muted">
-              Nhập chủ đề bạn muốn bán — hệ thống tự tìm sản phẩm hoa hồng cao, tải đủ ảnh &amp; xuất file Excel sẵn sàng.
+              Nhập chủ đề bạn muốn bán — hệ thống tự tìm từ khóa, lọc sản phẩm hoa hồng cao &amp; xuất ngay file Excel (đã bỏ bước check ảnh cho tốc độ tối đa).
             </p>
           </div>
           <div class="btn-group">
@@ -193,8 +193,8 @@
         <!-- SINGLE CLEAN BOTTOM BAR -->
         <div class="ui-chips-toolbar" style="align-items:center;justify-content:space-between;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình nhanh & ổn định nhất đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · 8×10 lô · API Ảnh · Ảnh đầu · Cache & Dọn mô tả BẬT">
-              ⚡ Đã bật chế độ tối ưu nhanh nhất
+            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình tối ưu đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · Lọc hoa hồng chuẩn (lô 6 SP, tự cách ly nick lỗi) · Bỏ bước check ảnh xuất thẳng Excel">
+              ⚡ Siêu tốc: Bỏ check ảnh · Lọc hoa hồng chuẩn
             </span>
           </div>
 
@@ -314,14 +314,16 @@
             </div>
 
             <div class="ui-chip-section" style="gap:6px;">
-              <span class="ui-chip-label">Cách lấy ảnh</span>
-              <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Động cơ lấy ảnh Bước 4">
-                <button type="button" class="ui-chip active" data-step4-mode="image_api">☁️ API Ảnh (Khuyên dùng)</button>
+              <span class="ui-chip-label">Bước check ảnh</span>
+              <div class="ui-chip-group" id="agStep4ModeChips" role="radiogroup" aria-label="Chế độ bước check ảnh">
+                <button type="button" class="ui-chip active" data-step4-mode="skip" title="Bỏ hoàn toàn bước gọi API check ảnh — xuất thẳng file Excel ngay sau Bước 3 lọc hoa hồng (dùng ảnh bìa sẵn từ Bước 2)">⚡ Bỏ check ảnh (Mặc định)</button>
+                <button type="button" class="ui-chip" data-step4-mode="image_api">☁️ Check ảnh API</button>
                 <button type="button" class="ui-chip" data-step4-mode="hybrid">⚡ Lai (CDP + API)</button>
                 <button type="button" class="ui-chip" data-step4-mode="cdp_direct">🌐 Chỉ CDP</button>
               </div>
               <select id="agStep4Mode" class="hidden" aria-hidden="true">
-                <option value="image_api" selected>API Ảnh (Khuyên dùng)</option>
+                <option value="skip" selected>Bỏ check ảnh (Mặc định)</option>
+                <option value="image_api">API Ảnh</option>
                 <option value="hybrid">Lai (CDP + API)</option>
                 <option value="cdp_direct">Chỉ CDP</option>
               </select>
@@ -505,7 +507,7 @@
                 <th>Mã SP</th>
                 <th>Giá bán</th>
                 <th>Hoa hồng</th>
-                <th>Ảnh &amp; Mô tả</th>
+                <th>Trạng thái</th>
                 <th>Mở / Copy</th>
               </tr>
             </thead>
