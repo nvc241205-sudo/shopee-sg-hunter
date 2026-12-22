@@ -1746,6 +1746,8 @@
     const imgMode = document.getElementById('agImagesMode')?.value || 'first';
     const thr = Number(document.getElementById('agImgThreads')?.value) || 8;
     const bat = Number(document.getElementById('agImgBatchSize')?.value) || 10;
+    const commThr = Number(document.getElementById('agCommThreads')?.value) || 16;
+    const minUsdVal = Math.max(0, Number(document.getElementById('agMinUsd')?.value) || 0);
     const s4 = document.getElementById('agStep4Mode')?.value || 'skip';
     const useCache = document.getElementById('agUseCacheChk')?.checked !== false;
     const cleanDesc = document.getElementById('agCleanDescChk')?.checked !== false;
@@ -1760,15 +1762,16 @@
         : s4 === 'cdp_direct'
         ? 'Chỉ CDP'
         : 'Check ảnh API';
+    const minTxt = minUsdVal > 0 ? `HH > $${minUsdVal}` : 'Không lọc HH tối thiểu';
 
-    const isOptimal = kwSrc === 'shopee_turbo' && s4 === 'skip';
+    const isOptimal = kwSrc === 'shopee_turbo' && s4 === 'skip' && minUsdVal === 0;
     pill.className = isOptimal ? 'badge badge-green' : 'badge badge-blue';
     pill.textContent = isOptimal
-      ? '⚡ Siêu tốc: Bỏ check ảnh · Lọc hoa hồng chuẩn'
+      ? `⚡ Siêu tốc: Bỏ check ảnh · ${commThr} luồng HH · Không lọc HH tối thiểu`
       : s4 === 'skip'
-      ? `⚙️ Đang tùy chỉnh: ${kwLabel} · Bỏ check ảnh`
-      : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${s4Label} (${thr}×${bat}) · ${imgLabel}`;
-    pill.title = `Chi tiết đang dùng: ${kwLabel} · ${s4Label} · Lọc HH chuẩn (lô 6 SP) · ${imgLabel} · Cache:${useCache ? 'BẬT' : 'TẮT'} · Dọn mô tả:${cleanDesc ? 'BẬT' : 'TẮT'}`;
+      ? `⚙️ Đang tùy chỉnh: ${kwLabel} · ${commThr} luồng HH · ${minTxt}`
+      : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${commThr} luồng HH · ${minTxt} · ${s4Label}`;
+    pill.title = `Chi tiết đang dùng: ${kwLabel} · ${commThr} luồng check HH (lô 6 SP) · ${minTxt} · ${s4Label} · ${imgLabel} · Cache:${useCache ? 'BẬT' : 'TẮT'} · Dọn mô tả:${cleanDesc ? 'BẬT' : 'TẮT'}`;
   }
 
   function syncStyleguideChips() {
@@ -1818,6 +1821,8 @@
     setVal('agImagesMode', 'first');
     setVal('agSpeedPreset', 'max');
     setVal('agStep4Mode', 'skip');
+    setVal('agCommThreads', 16);
+    setVal('agMinUsd', 0);
     setVal('agImgThreads', 8);
     setVal('agImgBatchSize', 10);
     setVal('agLimitPerKw', 300);
@@ -2055,7 +2060,7 @@
         if ([...limEl.options].some((o) => o.value === vStr)) limEl.value = vStr;
       }
       setIfEmptyOrBoot('agB2SortBy', cfg.sortBy || 'relevancy');
-      setIfEmptyOrBoot('agMinUsd', cfg.minUsd ?? 1.0);
+      setIfEmptyOrBoot('agMinUsd', cfg.minUsd ?? 0);
       setIfEmptyOrBoot('agUsdToSgd', cfg.usdToSgd ?? 1.35);
       if (Number(cfg.minPriceSgd) > 0) setIfEmptyOrBoot('agPreMinPrice', cfg.minPriceSgd);
       if (Number(cfg.maxPriceSgd) > 0) setIfEmptyOrBoot('agPreMaxPrice', cfg.maxPriceSgd);
@@ -2064,6 +2069,7 @@
       setIfEmptyOrBoot('agImagesMode', cfg.imagesMode || 'first');
       setIfEmptyOrBoot('agSpeedPreset', cfg.speedPreset || 'max');
       const defSpd = SPEED_CHIP_DEFAULTS[cfg.speedPreset || 'max'] || SPEED_CHIP_DEFAULTS.max;
+      setIfEmptyOrBoot('agCommThreads', Number(cfg.commConcurrency) > 0 ? cfg.commConcurrency : 16);
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
@@ -2186,7 +2192,8 @@
         if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       } else if (st.status === 'completed') {
         const durTxt = st.elapsedMs ? ` trong ${formatDurationUi(st.elapsedMs)}` : '';
-        const msg = `🎉 Đã xong${durTxt}! Tìm được ${Number(st.exportedCount || 0).toLocaleString()} sản phẩm đạt chuẩn (hoa hồng > $${st.minUsd} USD).`;
+        const minNote = Number(st.minUsd) > 0 ? ` (hoa hồng > $${st.minUsd} USD)` : ' có hoa hồng';
+        const msg = `🎉 Đã xong${durTxt}! Tìm được ${Number(st.exportedCount || 0).toLocaleString()} sản phẩm${minNote}.`;
         sumEl.textContent = msg;
         if (topAlertEl && window.__agConnReady !== false) topAlertEl.classList.add('hidden');
       } else if (st.status === 'error') {
@@ -2415,9 +2422,19 @@
     }, 1500);
   }
 
-  ['agNicheInput', 'agKwCount', 'agKwSource', 'agLimitPerKw', 'agB2SortBy', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
+  ['agNicheInput', 'agKwCount', 'agKwSource', 'agCommThreads', 'agLimitPerKw', 'agB2SortBy', 'agMinUsd', 'agUsdToSgd', 'agPreMinPrice', 'agPreMaxPrice', 'agMaxVideos', 'agOutputDir', 'agImagesMode', 'agSpeedPreset', 'agImgThreads', 'agImgBatchSize', 'agEngineMode', 'agUseCacheChk', 'agCleanDescChk', 'agPushKhoChk'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', (e) => {
       e.currentTarget.dataset.userTouched = '1';
+      syncOptimalPresetSummary();
+    });
+  });
+
+  document.querySelectorAll('.ag-comm-thr-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const el = document.getElementById('agCommThreads');
+      if (!el) return;
+      el.value = btn.dataset.commThr || '16';
+      el.dataset.userTouched = '1';
       syncOptimalPresetSummary();
     });
   });
@@ -2447,7 +2464,7 @@
       keyword_source: document.getElementById('agKwSource')?.value || 'shopee_turbo',
       limit_per_keyword: Number(document.getElementById('agLimitPerKw')?.value ?? 300),
       sort_by: document.getElementById('agB2SortBy')?.value || 'relevancy',
-      min_usd: Number(document.getElementById('agMinUsd')?.value) || 1.0,
+      min_usd: Math.max(0, Number(document.getElementById('agMinUsd')?.value) || 0),
       usd_to_sgd: Number(document.getElementById('agUsdToSgd')?.value) || 1.35,
       min_price_sgd: rawMinP ? Math.max(0, Number(rawMinP) || 0) : 0,
       max_price_sgd: rawMaxP ? Math.max(0, Number(rawMaxP) || 0) : 0,
@@ -2455,6 +2472,7 @@
       output_dir: document.getElementById('agOutputDir')?.value.trim(),
       images_mode: document.getElementById('agImagesMode')?.value || 'first',
       speed_preset: document.getElementById('agSpeedPreset')?.value || 'max',
+      comm_concurrency: Math.min(32, Math.max(1, Number(document.getElementById('agCommThreads')?.value) || 16)),
       img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 8)),
       img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 10)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',

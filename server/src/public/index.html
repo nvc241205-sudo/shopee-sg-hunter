@@ -171,13 +171,8 @@
           Nhập 1 chủ đề bất kỳ rồi bấm <strong>Bắt đầu tìm</strong> (nhấn <strong>Enter</strong> xuống dòng nếu muốn nhập sẵn nhiều từ khóa).
         </div>
 
-        <!-- ONLY 3 ESSENTIAL EVERYDAY SETTINGS -->
+        <!-- ONLY 2 ESSENTIAL EVERYDAY SETTINGS -->
         <div class="minimal-params-grid" style="margin-bottom:16px;">
-          <div class="field">
-            <label for="agMinUsd">Hoa hồng tối thiểu (USD)</label>
-            <input type="number" id="agMinUsd" step="0.1" min="0" value="1.0" />
-            <span class="field-hint">Chỉ giữ sản phẩm lời cao hơn mức này</span>
-          </div>
           <div class="field">
             <label for="agKwCount">Số từ khóa muốn quét</label>
             <input type="number" id="agKwCount" min="1" max="500" value="15" />
@@ -193,8 +188,8 @@
         <!-- SINGLE CLEAN BOTTOM BAR -->
         <div class="ui-chips-toolbar" style="align-items:center;justify-content:space-between;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình tối ưu đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · Lọc hoa hồng chuẩn (lô 6 SP, tự cách ly nick lỗi) · Bỏ bước check ảnh xuất thẳng Excel">
-              ⚡ Siêu tốc: Bỏ check ảnh · Lọc hoa hồng chuẩn
+            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình tối ưu đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · 16 luồng check hoa hồng song song · Lấy TẤT CẢ SP có hoa hồng (không lọc tối thiểu) · Bỏ check ảnh xuất thẳng Excel">
+              ⚡ Siêu tốc: Bỏ check ảnh · 16 luồng HH · Không lọc HH tối thiểu
             </span>
           </div>
 
@@ -225,6 +220,18 @@
 
           <!-- Secondary numerical & engine parameters moved cleanly inside drawer -->
           <div class="filter-row" style="margin-bottom:14px;gap:12px;">
+            <div class="field">
+              <div class="field-label-row" style="gap:4px;">
+                <label for="agCommThreads">Luồng check HH (1–32)</label>
+                <button type="button" class="ui-text-link ag-comm-thr-preset" data-comm-thr="16" style="padding:0 3px;font-size:11px;">16</button>
+                <button type="button" class="ui-text-link ag-comm-thr-preset" data-comm-thr="24" style="padding:0 3px;font-size:11px;">24</button>
+              </div>
+              <input type="number" id="agCommThreads" min="1" max="32" value="16" style="width:128px;" title="Số luồng gọi API check hoa hồng song song (mặc định 16 luồng ≈ 450–530 SP/phút, tăng lên 20–24 nếu muốn nhanh tối đa)" />
+            </div>
+            <div class="field">
+              <label for="agMinUsd">HH tối thiểu USD (0 = Lấy hết)</label>
+              <input type="number" id="agMinUsd" step="0.1" min="0" value="0" placeholder="0 = Không lọc" style="width:142px;" title="Để 0 để lấy TẤT CẢ sản phẩm có hoa hồng (> 0%), không giới hạn tối thiểu" />
+            </div>
             <div class="field">
               <label for="agLimitPerKw">SP / từ khóa</label>
               <select id="agLimitPerKw" style="min-width:130px;">

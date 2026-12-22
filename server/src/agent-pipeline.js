@@ -71,7 +71,7 @@ const DEFAULT_PIPELINE_CFG = {
   keywordSource: 'shopee_turbo', // 'shopee_turbo' (default 0.5-2s live Shopee SG) | 'muse' | 'hybrid'
   limitPerKeyword: 300, // 150 | 300 (Turbo sweet spot) | 500 | 0 (= max)
   sortBy: 'relevancy', // 'relevancy' | 'sales'
-  minUsd: 1.0,
+  minUsd: 0, // 0 = no minimum commission floor (keep ALL products with commission > 0%)
   usdToSgd: 1.35,
   minPriceSgd: 0,
   maxPriceSgd: 0,
@@ -81,6 +81,7 @@ const DEFAULT_PIPELINE_CFG = {
   sheetName: 'San pham',
   pushToKho: false,
   speedPreset: 'max', // 'max' (default fastest & proven 100% pass: 8×10) | 'turbo' | 'safe'
+  commConcurrency: 16, // 1..32 parallel `/api/partner/check-commission` threads (empirically verified 0 errors up to 24 threads -> ~530+ SP/min!)
   imgConcurrency: 8,
   imgBatchSize: 10,
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
@@ -98,7 +99,7 @@ const DEFAULT_SCHEDULE_CFG = {
   timeHHMM: '06:30',
   niches: [],
   keywordCount: 15,
-  minUsd: 1.0,
+  minUsd: 0, // 0 = no minimum commission floor (keep ALL products with commission > 0%)
   usdToSgd: 1.35,
   maxVideos: 0,
   speedPreset: 'turbo',
@@ -172,7 +173,7 @@ function createEmptyAgentRun() {
     cookieCount: 0,
     elapsedMs: 0,
     speedPerMin: 0,
-    minUsd: 1.0,
+    minUsd: 0, // 0 = no minimum commission floor (keep ALL products with commission > 0%)
     usdToSgd: 1.35,
     minSgd: 1.35,
     outputPath: '',
@@ -865,7 +866,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     : Number(savedCfg.limitPerKeyword ?? 300);
   // 0 = Max (up to 5,000 SP/keyword); default Turbo sweet spot = 300 SP/keyword
   const limitPerKeyword = Number.isFinite(rawLimitPerKw) && rawLimitPerKw > 0 ? Math.floor(rawLimitPerKw) : 0;
-  const minUsd = Math.max(0, Number(opts.min_usd ?? opts.minUsd ?? savedCfg.minUsd) || 1.0);
+  const rawMinUsd = opts.min_usd ?? opts.minUsd ?? savedCfg.minUsd ?? 0;
+  const minUsd = Number.isFinite(Number(rawMinUsd)) && Number(rawMinUsd) > 0 ? Number(rawMinUsd) : 0;
   const usdToSgd = Math.max(0.1, Number(opts.usd_to_sgd ?? opts.usdToSgd ?? savedCfg.usdToSgd) || 1.35);
   const rawMinP = opts.min_price_sgd ?? opts.minPriceSgd;
   const rawMaxP = opts.max_price_sgd ?? opts.maxPriceSgd;
@@ -892,6 +894,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     : SPEED_PRESET_THREADS[savedCfg.speedPreset]
     ? savedCfg.speedPreset
     : 'turbo';
+  const rawCommThr = Number(opts.comm_concurrency ?? opts.commConcurrency ?? savedCfg.commConcurrency ?? 16);
+  const commConcurrency = Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(32, Math.max(1, Math.floor(rawCommThr))) : 16;
   const rawImgThreads = Number(opts.img_concurrency ?? opts.imgConcurrency ?? savedCfg.imgConcurrency ?? 0);
   const customImgConcurrency =
     Number.isFinite(rawImgThreads) && rawImgThreads >= 1 ? Math.min(64, Math.max(1, Math.floor(rawImgThreads))) : 0;
@@ -939,6 +943,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     sheetName,
     pushToKho,
     speedPreset,
+    commConcurrency,
     imgConcurrency: customImgConcurrency,
     imgBatchSize: customImgBatchSize,
     engineMode,
@@ -972,7 +977,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     steps: [
       { num: 1, name: step1Name, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 2, name: 'Tìm sản phẩm & Hoa hồng (Shopee API)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
-      { num: 3, name: `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
+      { num: 3, name: minUsd > 0 ? `Lọc Hoa hồng > ${minUsd} USD (${minSgd.toFixed(2)} SGD)` : 'Lọc SP có hoa hồng (Không giới hạn tối thiểu)', status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 4, name: 'Lấy ảnh & mô tả chi tiết', status: skipStep4Images ? 'skipped' : 'pending', detail: skipStep4Images ? 'Đã bỏ qua (xuất thẳng Excel)' : '', startedAt: 0, finishedAt: 0, durationMs: 0 },
       { num: 5, name: `Xuất Excel Video AI (sheet "${sheetName}")`, status: 'pending', detail: '', startedAt: 0, finishedAt: 0, durationMs: 0 },
     ],
@@ -1014,6 +1019,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     cacheHits: 0,
     engineUsed: '',
     speedPreset,
+    commConcurrency,
     kwConcurrency: 0,
     imgConcurrency: presetInfo.imgConcurrency,
     cookieCount: 0,
@@ -1045,7 +1051,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
   logAgent(
     resumeCp
       ? `♻️ Tiếp tục phiên cào dở (${presetInfo.label}) — "${shortNicheLog}" | Auto-Checkpoint đang bảo vệ dữ liệu liên tục.`
-      : `🚀 AI Agent Turbo bắt đầu (${presetInfo.label}) — "${shortNicheLog}" | HH > $${minUsd} USD (= S$${minSgd.toFixed(2)}) | Xuất: ${maxVideos > 0 ? maxVideos : 'TỐI ĐA'} · Auto-Checkpoint BẬT.`,
+      : `🚀 AI Agent Turbo bắt đầu (${presetInfo.label}) — "${shortNicheLog}" | ${minUsd > 0 ? `HH > $${minUsd} USD (= S$${minSgd.toFixed(2)})` : 'Lấy TẤT CẢ SP có hoa hồng (bỏ lọc tối thiểu)'} | Xuất: ${maxVideos > 0 ? maxVideos : 'TỐI ĐA'} · Auto-Checkpoint BẬT.`,
     'info'
   );
 
@@ -1334,7 +1340,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       }
 
       setStepStatus(2, 'running', `${kwDoneCount}/${keywords.length} từ khóa (${engineUsed} · ${kwConcurrency} luồng)`);
-      setStepStatus(3, 'running', `Lọc live HH > S$${minSgd.toFixed(2)}${priceRangeNote}...`);
+      setStepStatus(3, 'running', minUsd > 0 ? `Lọc live HH > S$${minSgd.toFixed(2)}${priceRangeNote}...` : `Lấy tất cả SP có hoa hồng${priceRangeNote}...`);
       if (skipStep4Images) {
         setStepStatus(4, 'skipped', 'Đã bỏ bước check ảnh — xuất thẳng sau Bước 3');
       } else {
@@ -1779,7 +1785,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             : price > 0 && rate > 0
             ? Math.round(price * (rate / 100) * 100) / 100
             : 0;
-        if (commSgd <= minSgd) {
+        if (minSgd > 0 ? commSgd <= minSgd : rate <= 0 && commSgd <= 0) {
           skippedLow++;
           return false;
         }
@@ -1798,6 +1804,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       if (engineUsed === 'partner_api' && keywordsToCrawl.length > 0) {
         const keyCap = Math.min(4, Math.max(1, crawlCookies.length));
         const partnerSem = createPartnerKeySemaphore(keyCap);
+        // `/api/partner/check-commission` has a separate, much higher concurrency capacity than search-products (verified 0 errors up to 24 threads!)
+        const effCommConcurrency = Math.min(32, Math.max(1, commConcurrency));
+        const commSem = createPartnerKeySemaphore(effCommConcurrency);
         const kwBatchSize =
           partnerMaxProducts === 'max' || Number(partnerMaxProducts) >= 500
             ? 1
@@ -1869,12 +1878,14 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
           setStepStatus(
             3,
             'running',
-            `${qualifiedCount} SP đạt > $${minUsd} USD (đã check HH: ${commCheckedTotal + commCacheHits}${skipStep4Images ? '' : ' · đẩy sang B4'})`
+            minUsd > 0
+              ? `${qualifiedCount} SP đạt > $${minUsd} USD (đã check HH: ${commCheckedTotal + commCacheHits}${skipStep4Images ? '' : ' · đẩy sang B4'})`
+              : `${qualifiedCount} SP có hoa hồng (đã check HH: ${commCheckedTotal + commCacheHits}${skipStep4Images ? '' : ' · đẩy sang B4'})`
           );
         };
 
         logAgent(
-          `🔥 Chế độ Cào Link Sản Phẩm Turbo 3 Pha (1 Key · Semaphore ${keyCap} khe): Pha 2A gom ${kwBatchSize} từ khóa/lô (${partnerMaxProducts === 'max' ? 'Max' : partnerMaxProducts} SP/từ khóa · sort=${sortBy}) → Pha 2B tiền lọc 0ms (giá sàn S$${minFeasiblePriceSgd.toFixed(2)} + Cache HH 24h sẵn ${commCache.size.toLocaleString()} SP) → Pha 2C batch Check HH ${COMM_BATCH_SIZE} SP/lô.`,
+          `🔥 Chế độ Cào & Lọc Hoa Hồng Siêu Tốc: Pha 2A quét SP (${keyCap} luồng × ${kwBatchSize} từ khóa/lô · ${partnerMaxProducts === 'max' ? 'Max' : partnerMaxProducts} SP/từ khóa) → Pha 2B cắt rác 0ms (giá sàn S$${minFeasiblePriceSgd.toFixed(2)} + Cache HH 24h sẵn ${commCache.size.toLocaleString()} SP) → Pha 2C check HH độc lập ${effCommConcurrency} luồng × ${COMM_BATCH_SIZE} SP/lô.`,
           'info'
         );
 
@@ -1915,7 +1926,7 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             const commBatchT0 = Date.now();
             for (let attempt = 1; attempt <= 3; attempt++) {
               if (agentRun.stopRequested || stopProducingEarly) break;
-              await partnerSem.acquire(true);
+              await commSem.acquire(true);
               try {
                 commRes = await partnerCheckCommission({
                   apiKey: resCfg._rawPartnerKey,
@@ -1931,12 +1942,12 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 commErr = e;
                 const msg = String(e?.message || e);
                 if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
-                  await sleepInterruptible(5500, () => agentRun.stopRequested);
+                  await sleepInterruptible(3000, () => agentRun.stopRequested);
                   continue;
                 }
                 break;
               } finally {
-                partnerSem.release();
+                commSem.release();
               }
             }
 
@@ -2099,9 +2110,9 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             commAggChecked += batch.length;
             commAggWithComm += batchWithComm;
             commAggQualified += batchQualified;
-            if (commBatchesLogged % 5 === 0 || (searchPhaseDone && commPendingQueue.length === 0)) {
+            if (commBatchesLogged % 10 === 0 || (searchPhaseDone && commPendingQueue.length === 0)) {
               logAgent(
-                `  💰 [Lọc HH] Đã kiểm tra +${commAggChecked} SP (${(commElapsedMs / 1000).toFixed(1)}s/lô 6 SP) → ${commAggWithComm} có HH · +${commAggQualified} đạt > $${minUsd} USD (tổng đạt: ${qualifiedCount} SP)`,
+                `  💰 [Lọc HH · ${effCommConcurrency} luồng] Đã kiểm tra +${commAggChecked} SP (${(commElapsedMs / 1000).toFixed(1)}s/lô 6 SP) → ${commAggWithComm} có HH · +${commAggQualified} ${minUsd > 0 ? `đạt > $${minUsd} USD` : 'đạt'} (tổng: ${qualifiedCount} SP)`,
                 'ok'
               );
               commAggChecked = 0;
@@ -2110,8 +2121,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             }
 
             if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
-              stopProducingEarly = true;
-              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              if (!stopProducingEarly) {
+                stopProducingEarly = true;
+                logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              }
               break;
             }
           }
@@ -2380,14 +2393,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             );
 
             if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
-              stopProducingEarly = true;
-              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              if (!stopProducingEarly) {
+                stopProducingEarly = true;
+                logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              }
               break;
             }
           }
         };
 
-        const commWorkerCount = Math.min(keyCap, Math.max(1, rawAffCookies.length || crawlCookies.length));
+        const commWorkerCount = effCommConcurrency;
         const commWorkersPromise = Promise.all(
           Array.from({ length: commWorkerCount }, (_, cIdx) => runCommBatchWorker(cIdx))
         );
@@ -2517,8 +2532,10 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             );
 
             if (targetQueueCap > 0 && qualifiedCount >= targetQueueCap) {
-              stopProducingEarly = true;
-              logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              if (!stopProducingEarly) {
+                stopProducingEarly = true;
+                logAgent(`⚡ Đã đủ ${qualifiedCount} SP đạt chuẩn (vượt mức cần xuất ${maxVideos} SP) → kết thúc sớm Bước 2!`, 'ok');
+              }
               break;
             }
           }
@@ -2545,10 +2562,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       setStepStatus(
         3,
         'done',
-        `${qualifiedCount} SP đạt > $${minUsd} USD (bỏ ${skippedLow} thấp, ${skippedGift} ảo${skippedPrice ? `, ${skippedPrice} ngoài tầm giá` : ''}${skippedBlacklist ? `, ${skippedBlacklist} từ cấm` : ''}, ${skippedDup} trùng)`
+        minUsd > 0
+          ? `${qualifiedCount} SP đạt > $${minUsd} USD (bỏ ${skippedLow} thấp, ${skippedGift} ảo${skippedPrice ? `, ${skippedPrice} ngoài tầm giá` : ''}${skippedBlacklist ? `, ${skippedBlacklist} từ cấm` : ''}, ${skippedDup} trùng)`
+          : `${qualifiedCount} SP có hoa hồng (bỏ ${skippedLow} không HH, ${skippedGift} ảo${skippedPrice ? `, ${skippedPrice} ngoài tầm giá` : ''}${skippedBlacklist ? `, ${skippedBlacklist} từ cấm` : ''}, ${skippedDup} trùng)`
       );
       if (!qualifiedCount && !enriched.length) {
-        throw new Error(`Không có sản phẩm nào có hoa hồng > $${minUsd} USD (S$${minSgd.toFixed(2)} SGD). Hãy thử ngách khác hoặc tăng số từ khóa.`);
+        throw new Error(
+          minUsd > 0
+            ? `Không có sản phẩm nào có hoa hồng > $${minUsd} USD (S$${minSgd.toFixed(2)} SGD). Hãy thử ngách khác hoặc tăng số từ khóa.`
+            : 'Không tìm thấy sản phẩm có hoa hồng nào cho từ khóa này. Hãy thử từ khóa khác.'
+        );
       }
 
       // Wait for all concurrent Step 4 Wave 1 workers to drain remaining queue

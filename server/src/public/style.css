@@ -3668,7 +3668,7 @@ tr:hover .emj-coin { animation: emjCoin 1.2s ease-in-out infinite; }
 
 .minimal-params-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.6fr;
+  grid-template-columns: 1fr 2fr;
   gap: 14px;
 }
 
