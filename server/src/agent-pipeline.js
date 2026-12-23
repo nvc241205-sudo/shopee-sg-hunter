@@ -72,7 +72,8 @@ const __agentDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DATA_DIR = path.resolve(__agentDir, '../../data');
 const CURRENT_CFG_SCHEMA_VERSION = 2131;
 const VIET69_BUSY_OR_TRANSIENT_RE =
-  /hệ thống đang bận|hàng đợi đạt giới hạn|giảm số luồng|vượt quá giới hạn|quá nhiều luồng|rate limit|too many requests|429|502|503|504|524|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|undici|terminated|abort|timeout/i;
+  /hệ thống đang bận|hàng đợi đạt giới hạn|giảm số luồng|vượt quá giới hạn|quá nhiều luồng|rate limit|too many requests|429|502|503|504|521|522|523|524|525|530|Cloudflare Tunnel|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|undici|terminated|abort|timeout/i;
+const VIET69_ORIGIN_DOWN_RE = /HTTP\s*(?:530|521|522|523|525)|Cloudflare Tunnel/i;
 
 const DEFAULT_PIPELINE_CFG = {
   configSchemaVersion: CURRENT_CFG_SCHEMA_VERSION,
@@ -2053,6 +2054,20 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 }
                 break;
               }
+              // If Viet69's Cloudflare Tunnel / Origin Server itself is offline (HTTP 530/521/522), pause cleanly & preserve all links in Checkpoint!
+              if (commErr?.isOriginDown || VIET69_ORIGIN_DOWN_RE.test(msg)) {
+                commPendingQueue.unshift(...batch);
+                if (!pausedReason) {
+                  pausedReason = 'partner_530';
+                  agentRun.stopRequested = true;
+                  stopProducingEarly = true;
+                  logAgent(
+                    `🛑 ${msg} → Tự động tạm dừng & lưu toàn bộ link vào Checkpoint để chạy tiếp ngay khi server Viet69 mở lại!`,
+                    'err'
+                  );
+                }
+                break;
+              }
               // CRITICAL ZERO-DROP GUARANTEE: Never discard a batch on transient/busy errors ("hàng đợi đạt giới hạn 24", 5xx, timeout)!
               const maxBatchErrRetries = 5;
               const curErrRetry = Number(batch[0]?._batchErrRetries || 0);
@@ -3900,6 +3915,7 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
   const commConcurrency =
     Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(20, Math.max(1, Math.floor(rawCommThr))) : 12;
   const keepZeroCommission = Boolean(opts.keep_zero_commission ?? opts.keepZeroCommission);
+  const useRecentCommCache = Boolean(opts.use_recent_comm_cache ?? opts.useRecentCommCache);
   const imagesMode = ['first', 'comma', 'newline'].includes(opts.images_mode || opts.imagesMode)
     ? opts.images_mode || opts.imagesMode
     : savedCfg.imagesMode || 'first';
@@ -4246,10 +4262,13 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
       let checkedTotal = 0;
       let withCommTotal = 0;
       let zeroOrDeadTotal = 0;
+      let cacheSkippedCount = 0;
+      let originDownPaused = false;
+      let originDownMsg = '';
       const qualified = [];
       const freshCommCacheEntries = [];
 
-      const recordCheckedCandidate = (cand, hit) => {
+      const recordCheckedCandidate = (cand, hit, { fromCache = false } = {}) => {
         checkedTotal++;
         const rate = Math.round((Number(hit?.commission_rate) || 0) * 100) / 100;
         const sellerRate = Math.round((Number(hit?.seller_commission_rate) || 0) * 100) / 100;
@@ -4280,6 +4299,7 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
         const finalDesc = rawDesc ? (cleanDesc ? cleanDescriptionForVideoAI(rawDesc, finalTitle) : rawDesc) : '';
 
         const trustworthy =
+          !fromCache &&
           finalItemId &&
           (rate > 0 || (hit && hit.checked !== false && !hit.is_dead_link && !hit.is_error_link));
         if (trustworthy) {
@@ -4349,7 +4369,37 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
         );
       };
 
-      if (engineUsed === 'partner_api') {
+      // Optional 0ms Fast-Resume from 24h SQLite Commission Cache (skips already-verified links & only crawls remaining/530-failed links!)
+      let liveCandidates = candidates;
+      if (useRecentCommCache && db) {
+        const commCache = await loadCommCacheMap(db);
+        if (commCache.size > 0) {
+          const remaining = [];
+          for (const cand of candidates) {
+            const cHit = cand.item_id ? commCache.get(String(cand.item_id)) : null;
+            if (cHit) {
+              cacheSkippedCount++;
+              recordCheckedCandidate(cand, { ...cHit, checked: true }, { fromCache: true });
+            } else {
+              remaining.push(cand);
+            }
+          }
+          liveCandidates = remaining;
+          if (cacheSkippedCount > 0) {
+            refreshLiveCards();
+            logAgent(
+              `⚡ Tận dụng Cache HH 24h: đã khôi phục tức thì ${cacheSkippedCount.toLocaleString()} link vừa check xong → chỉ cần gọi API cào bù ${liveCandidates.length.toLocaleString()} link còn lại!`,
+              'ok'
+            );
+          }
+        }
+      }
+
+      let remainingUnchecked = [];
+
+      if (liveCandidates.length === 0) {
+        refreshLiveCards();
+      } else if (engineUsed === 'partner_api') {
         const commSem = createPartnerKeySemaphore(effThreads, 32);
         const basePool = rawAffCookies.length ? rawAffCookies : crawlCookies;
         if (!basePool.length) {
@@ -4359,9 +4409,9 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
         let cookieCursor = 0;
         let batchesLogged = 0;
 
-        const queue = candidates.map((c) => ({ ...c, _retries: 0, _splitRetried: false }));
+        const queue = liveCandidates.map((c) => ({ ...c, _retries: 0, _splitRetried: false }));
         const runWorker = async (wIdx) => {
-          while (!agentRun.stopRequested) {
+          while (!agentRun.stopRequested && !originDownPaused) {
             const batch = queue.splice(0, Math.min(COMM_BATCH_SIZE, queue.length));
             if (!batch.length) break;
 
@@ -4439,6 +4489,18 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
                 throw new Error(
                   'Tất cả Cookie|Proxy đều dính Shopee SG gate 418 khi cào lại hoa hồng — hãy bấm "🔑 Làm mới Cookie SG" rồi chạy lại.'
                 );
+              }
+              if (commErr?.isOriginDown || VIET69_ORIGIN_DOWN_RE.test(msg)) {
+                queue.unshift(...batch);
+                if (!originDownPaused) {
+                  originDownPaused = true;
+                  originDownMsg = msg;
+                  logAgent(
+                    `🛑 ${msg} → Tự động dừng gọi API lỗi, xuất ngay toàn bộ SP đã check được & lưu các link còn lại vào Phiên cào dở để cào bù sau!`,
+                    'err'
+                  );
+                }
+                break;
               }
               const maxBatchErrRetries = 5;
               const curErrRetry = Number(batch[0]?._batchErrRetries || 0);
@@ -4528,10 +4590,13 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
           }
         };
 
-        const workerCount = Math.min(effThreads, Math.max(1, Math.ceil(candidates.length / COMM_BATCH_SIZE)));
+        const workerCount = Math.min(effThreads, Math.max(1, Math.ceil(liveCandidates.length / COMM_BATCH_SIZE)));
         await Promise.all(Array.from({ length: workerCount }, (_, wIdx) => runWorker(wIdx)));
+        if (originDownPaused && queue.length > 0) {
+          remainingUnchecked = [...queue];
+        }
       } else if (engineUsed === 'openapi') {
-        const queue = [...candidates];
+        const queue = [...liveCandidates];
         const workerCount = Math.min(8, queue.length);
         await Promise.all(
           Array.from({ length: workerCount }, async () => {
@@ -4557,7 +4622,7 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
         );
       } else {
         // affiliate_cookie fallback
-        const queue = [...candidates];
+        const queue = [...liveCandidates];
         const workerCount = Math.min(6, Math.max(1, resCfg._affEntries.length), queue.length);
         await Promise.all(
           Array.from({ length: workerCount }, async (_, wIdx) => {
@@ -4598,6 +4663,38 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
           ? `Giữ toàn bộ ${qualified.length} link (${withCommTotal} có HH · ${zeroOrDeadTotal} 0% HH)`
           : `${qualified.length} SP có hoa hồng (loại ${zeroOrDeadTotal} link 0% / hết HH)`
       );
+
+      if (originDownPaused && remainingUnchecked.length > 0) {
+        writeCheckpointAtomic(wsPaths, {
+          version: 2,
+          runId,
+          niche: `Cào bù link còn lại sau lỗi Viet69 HTTP 530`,
+          keywords: [],
+          doneKeywords: [],
+          remainingKeywords: [],
+          rawCount: totalLinks,
+          qualifiedCount: qualified.length,
+          completedItems: qualified,
+          pendingProducts: [],
+          commPendingProducts: remainingUnchecked.map((c) => ({
+            item_id: c.item_id || '',
+            shop_id: c.shop_id || '',
+            name: c.name || '',
+            url: c.url || '',
+            image_url: c.image1 || '',
+            price: c.price || 0,
+          })),
+          partialExcelPath: '',
+          pausedReason: 'partner_530',
+          savedAt: Date.now(),
+          config: savedCfg,
+        });
+        if (!qualified.length) {
+          throw new Error(
+            `${originDownMsg} — Đã giữ an toàn toàn bộ ${remainingUnchecked.length.toLocaleString()} link trong Phiên cào dở! Khi viet69.phmax.vn hoạt động lại, chỉ cần bấm "💰 Cứu & Cào lại HH" để chạy tiếp.`
+          );
+        }
+      }
 
       if (!qualified.length) {
         throw new Error(
@@ -4651,7 +4748,12 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
       // If we rescued from an active checkpoint, upgrade its `completedItems` with the freshly checked items!
       // If `remainingKeywords` still exist (e.g. 6/20 unfinished keywords), keep the checkpoint alive with 0 pending items
       // so the user can still resume the remaining keywords later if desired; if 0 keywords remain, clean up the checkpoint.
-      if (fromCheckpoint) {
+      if (originDownPaused && remainingUnchecked.length > 0) {
+        logAgent(
+          `💾 Đã xuất trước ${qualified.length.toLocaleString()} SP ra Excel VÀ giữ an toàn ${remainingUnchecked.length.toLocaleString()} link chưa check (do Viet69 HTTP 530) trên thanh Phiên cào dở đầu trang!`,
+          'warn'
+        );
+      } else if (fromCheckpoint) {
         const curCp = readCheckpointFile(wsPaths.key);
         if (curCp) {
           const remKws = Array.isArray(curCp.remainingKeywords) ? curCp.remainingKeywords : [];

@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.13.2",
-  "build": 35,
-  "releasedAt": "2026-12-23T08:16:37.294Z",
-  "notes": "Them nut Test Song / Captcha (Live) trong Tab Ket noi & Tai khoan: kiem tra thuc te tung Cookie | Proxy tren Shopee SG xem nick nao con song Cao Tim SP, nick nao dinh Captcha Gate 418, nick nao song Check Hoa Hong Affiliate va 1-click tach/xoa nick chet"
+  "version": "2.13.3",
+  "build": 36,
+  "releasedAt": "2026-12-23T10:56:15.083Z",
+  "notes": "Tu dong nhan dien server Viet69 mat ket noi Cloudflare Tunnel (HTTP 530/521/522), tu xuat Excel phan da cao xong + luu Checkpoint phan chua check, va them che do Chi cao bu link chua check trong 24h (bo qua 0ms cac link vua check xong)"
 }

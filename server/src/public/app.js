@@ -2274,12 +2274,15 @@
         const remKw = Number(cp.remainingKwCount || 0);
         const totalKw = Number(cp.totalKwCount || 0);
         const is418 = cp.pausedReason === 'shopee_418';
+        const is530 = cp.pausedReason === 'partner_530';
         const savedStr = cp.savedAt ? ` (lưu lúc ${new Date(cp.savedAt).toLocaleTimeString('vi-VN')})` : '';
         const shortCpNiche = formatShortNicheLabel(cp.niche, 38);
         if (txtEl) {
           const parts = [
             is418
               ? `<strong>⚠️ Tạm dừng do Shopee gate 418 — "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`
+              : is530
+              ? `<strong>⚠️ Tạm dừng do server Viet69 bảo trì (HTTP 530) — "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`
               : `<strong>Phiên cào dở "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`,
             `đã giữ an toàn <strong>${completedCnt.toLocaleString()} SP</strong>`,
           ];
@@ -3166,6 +3169,7 @@
           ...base,
           raw_links: rawLinks,
           files: stagedRecheckFiles,
+          use_recent_comm_cache: Boolean(document.getElementById('agRecheckUseCacheChk')?.checked),
           keep_zero_commission: Boolean(document.getElementById('agRecheckKeepZeroChk')?.checked),
         }),
       });

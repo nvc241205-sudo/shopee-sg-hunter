@@ -167,8 +167,16 @@ async function callPartnerEndpoint(baseUrl, pathname, { method = 'GET', apiKey, 
       signal: ac.signal,
     });
     const text = await resp.text();
-    if (resp.status === 524 || resp.status === 504 || resp.status === 502) {
-      const err = new Error(`Cloudflare HTTP ${resp.status} (Quá giới hạn 100 giây/lượt của Cloudflare khi gom quá nhiều SP trên ít Cookie)`);
+    if (resp.status === 530 || resp.status === 521 || resp.status === 522 || resp.status === 523 || resp.status === 525) {
+      const err = new Error(
+        `Server đối tác viet69.phmax.vn đang mất kết nối Cloudflare Tunnel (HTTP ${resp.status} — máy chủ bên Viet69 đang tắt/bảo trì, không phải lỗi Cookie hay máy bạn)`
+      );
+      err.isOriginDown = true;
+      err.httpStatus = resp.status;
+      throw err;
+    }
+    if (resp.status === 524 || resp.status === 504 || resp.status === 502 || resp.status === 503) {
+      const err = new Error(`Cloudflare HTTP ${resp.status} (Quá giới hạn 100 giây/lượt hoặc máy chủ Viet69 đang quá tải tạm thời)`);
       err.isGatewayTimeout = true;
       err.httpStatus = resp.status;
       throw err;

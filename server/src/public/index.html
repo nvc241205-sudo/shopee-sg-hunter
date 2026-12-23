@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=2.13.2" />
+  <link rel="stylesheet" href="/style.css?v=2.13.3" />
 </head>
 <body>
   <!-- TOP HEADER (ULTRA-MINIMAL) -->
@@ -41,7 +41,7 @@
         </button>
       </div>
       <button type="button" id="btnAppUpdate" class="btn btn-ghost btn-sm" title="Kiểm tra & tự động cập nhật bản mới từ GitHub">
-        <span id="appVersionLabel">v2.13.2</span>
+        <span id="appVersionLabel">v2.13.3</span>
       </button>
       <button type="button" id="btnToggleAdvMode" class="btn btn-ghost btn-sm" title="Bật/tắt các công cụ kỹ thuật nâng cao">
         Nâng cao
@@ -236,10 +236,16 @@
           <textarea id="agRecheckLinksInput" rows="4" class="mono-input" placeholder="Dán danh sách link Shopee SG (mỗi dòng 1 link, hoặc bấm các nút Nạp ở trên)...&#10;VD: https://shopee.sg/product/123456/78901234"></textarea>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;">
-            <label class="checkbox-line" title="Mặc định chỉ xuất các sản phẩm có hoa hồng > 0%. Tick ô này nếu bạn muốn giữ cả các link 0% hoa hồng để đối chiếu.">
-              <input type="checkbox" id="agRecheckKeepZeroChk" />
-              <span>Giữ cả link 0% hoa hồng trong file xuất (mặc định chỉ lấy SP có HH &gt; 0%)</span>
-            </label>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <label class="checkbox-line" title="Khuyên bật khi cào bù lô lớn bị gián đoạn (VD lỗi Viet69 HTTP 530): các link đã check HH thành công trong 24h qua được lấy ngay trong 0 giây, chỉ gọi API cào bù các link chưa check!">
+                <input type="checkbox" id="agRecheckUseCacheChk" checked />
+                <span>⚡ Bỏ qua link đã check HH trong 24h qua (chỉ cào bù link chưa check / bị lỗi 530, vẫn xuất gộp đủ 100%)</span>
+              </label>
+              <label class="checkbox-line" title="Mặc định chỉ xuất các sản phẩm có hoa hồng > 0%. Tick ô này nếu bạn muốn giữ cả các link 0% hoa hồng để đối chiếu.">
+                <input type="checkbox" id="agRecheckKeepZeroChk" />
+                <span>Giữ cả link 0% hoa hồng trong file xuất (mặc định chỉ lấy SP có HH &gt; 0%)</span>
+              </label>
+            </div>
             <button type="button" id="btnStartRecheckLinks" class="btn btn-primary btn-sm" style="padding:8px 16px;font-weight:600;">
               💰 Cào lại Hoa Hồng &amp; Xuất Excel
             </button>
@@ -1175,8 +1181,8 @@
     </div>
   </div>
 
-  <script src="/wallpaper-scenes.js?v=2.13.2"></script>
-  <script src="/ascii-theme-engine.js?v=2.13.2"></script>
-  <script src="/app.js?v=2.13.2"></script>
+  <script src="/wallpaper-scenes.js?v=2.13.3"></script>
+  <script src="/ascii-theme-engine.js?v=2.13.3"></script>
+  <script src="/app.js?v=2.13.3"></script>
 </body>
 </html>
