@@ -8,6 +8,7 @@ import { detectChromeExecutable } from './chrome-manager.js';
 import { getScraperResources, saveScraperResources } from './commission-engine.js';
 import { parseUniversalCookies } from './cookie-utils.js';
 import { normalizeProxyString, requestViaOptionalProxy } from './proxy-cookie-pool.js';
+import { partnerSearchProducts, partnerCheckCommission } from './viet69-partner-api.js';
 
 const CDP_VERIFY_PORT = 19217;
 
@@ -1484,6 +1485,208 @@ export async function checkStorefrontCookieProxyPool(rawPoolText) {
     deadCount: results.filter((r) => r.status === 'dead').length,
     withProxyCount: results.filter((r) => r.hasProxy).length,
     withCertCount: results.filter((r) => r.hasAcCertD).length,
+    results,
+  };
+}
+
+/**
+ * Live Captcha (Gate 418 / 90309999) + Shopee Session + Affiliate Commission Check per Cookie|Proxy line!
+ * - Tests each line ONLY through its own assigned Proxy (skips no-proxy lines when pool uses proxies so 0 IP-mismatch 418 leaks!).
+ * - Verifies BOTH Storefront Search (`partnerSearchProducts`) and Affiliate Commission (`partnerCheckCommission`).
+ */
+export async function checkLiveShopeeCookieCaptchaPool(db, rawPoolText = '') {
+  let text = String(rawPoolText || '');
+  const resCfg = await getScraperResources(db);
+  if (!text.trim()) {
+    text = String(resCfg.pools?.storefrontPoolText || '');
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith('#'));
+
+  const staticHealth = await checkStorefrontCookieProxyPool(text);
+  if (!lines.length) {
+    return {
+      ok: true,
+      total: 0,
+      searchLiveCount: 0,
+      captchaCount: 0,
+      affLiveCount: 0,
+      deadOrNoProxyCount: 0,
+      results: [],
+    };
+  }
+
+  const anyHasProxy = staticHealth.results.some((r) => r.hasProxy);
+  const testItem = { shop_id: '1536841504', item_id: '50111797205' };
+  const results = new Array(lines.length);
+  let cursor = 0;
+  const CONC = Math.min(3, lines.length);
+
+  await Promise.all(
+    Array.from({ length: CONC }, async () => {
+      while (cursor < lines.length) {
+        const idx = cursor++;
+        const line = lines[idx];
+        const base = staticHealth.results[idx];
+
+        if (!base.hasSpcSt || base.cookieCount < 2) {
+          results[idx] = {
+            ...base,
+            username: '',
+            searchLive: false,
+            hitCaptcha: false,
+            searchNote: 'Cookie thiếu SPC_ST / lỗi định dạng',
+            affLive: false,
+            affNote: 'Cookie lỗi',
+          };
+          continue;
+        }
+        if (anyHasProxy && !base.hasProxy) {
+          results[idx] = {
+            ...base,
+            username: '',
+            searchLive: false,
+            hitCaptcha: false,
+            searchNote: 'Thiếu Proxy (bỏ qua test live để tránh lệch IP ăn 418)',
+            affLive: false,
+            affNote: 'Thiếu Proxy',
+          };
+          continue;
+        }
+        if (base.hasProxy && !base.proxyAlive) {
+          results[idx] = {
+            ...base,
+            username: '',
+            searchLive: false,
+            hitCaptcha: false,
+            searchNote: 'Proxy chết / timeout',
+            affLive: false,
+            affNote: 'Proxy chết',
+          };
+          continue;
+        }
+
+        const pipe = line.lastIndexOf('|');
+        const cookieOnly = pipe > 0 ? line.slice(0, pipe).trim() : line;
+        const proxyOnly = base.hasProxy && pipe > 0 ? line.slice(pipe + 1).trim() : '';
+
+        const [username, sOut, cOut] = await Promise.all([
+          (async () => {
+            try {
+              const r = await requestViaOptionalProxy('https://shopee.sg/api/v4/account/basic/get_account_info', {
+                method: 'GET',
+                proxy: proxyOnly,
+                timeoutMs: 6500,
+                headers: {
+                  'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+                  Accept: 'application/json',
+                  Referer: 'https://shopee.sg/',
+                  Cookie: cookieOnly,
+                },
+              });
+              if (r.ok) {
+                const j = JSON.parse(r.text);
+                if (j?.data?.username) return String(j.data.username);
+                if (j?.error) return `(hết phiên err=${j.error})`;
+              }
+            } catch (_) {}
+            return '';
+          })(),
+          (async () => {
+            if (!resCfg._rawPartnerKey) {
+              return { ok: false, captcha: false, note: 'Chưa gắn Partner API Key' };
+            }
+            for (let a = 1; a <= 3; a++) {
+              try {
+                const sRes = await partnerSearchProducts({
+                  apiKey: resCfg._rawPartnerKey,
+                  baseUrl: resCfg.partnerApi.baseUrl,
+                  country: 'sg',
+                  keywords: ['organizer'],
+                  cookies: [line],
+                  maxProducts: 50,
+                  checkCommission: false,
+                  onlyWithCommission: false,
+                });
+                const cnt = (sRes.items || []).length;
+                if (cnt > 0) return { ok: true, captcha: false, note: `✓ Sống (${cnt} SP)` };
+                return {
+                  ok: false,
+                  captcha: Boolean(sRes.blocked),
+                  note: sRes.blocked ? '🚨 Bị Captcha / Chặn' : '⚠️ Trả 0 SP',
+                };
+              } catch (e) {
+                const msg = String(e?.message || e);
+                if (/hệ thống đang bận|hàng đợi|vượt quá giới hạn|429/i.test(msg) && a < 3) {
+                  await new Promise((r) => setTimeout(r, 2500 * a));
+                  continue;
+                }
+                const isCap = /418|90309999|captcha/i.test(msg);
+                return {
+                  ok: false,
+                  captcha: isCap,
+                  note: isCap ? '🚨 Bị Captcha / Gate 418' : `Lỗi: ${msg.slice(0, 45)}`,
+                };
+              }
+            }
+            return { ok: false, captcha: false, note: 'API đang bận' };
+          })(),
+          (async () => {
+            if (!resCfg._rawPartnerKey) {
+              return { ok: false, note: 'Chưa gắn Partner API Key' };
+            }
+            for (let a = 1; a <= 3; a++) {
+              try {
+                const cRes = await partnerCheckCommission({
+                  apiKey: resCfg._rawPartnerKey,
+                  baseUrl: resCfg.partnerApi.baseUrl,
+                  country: 'sg',
+                  items: [testItem],
+                  cookies: [line],
+                });
+                const checked = Number(cRes.summary?.checkedCount || 0);
+                const hit = cRes.resultMap?.get(testItem.item_id);
+                if (checked > 0 && hit) {
+                  return { ok: true, note: `💰 Sống (HH ${hit.commission_rate}%)` };
+                }
+                return { ok: false, note: '⚠️ Chưa login Affiliate' };
+              } catch (e) {
+                const msg = String(e?.message || e);
+                if (/hệ thống đang bận|hàng đợi|vượt quá giới hạn|429/i.test(msg) && a < 3) {
+                  await new Promise((r) => setTimeout(r, 2500 * a));
+                  continue;
+                }
+                const isCap = /418|90309999|captcha/i.test(msg);
+                return { ok: false, note: isCap ? '🚨 Bị Captcha 418' : `Lỗi: ${msg.slice(0, 40)}` };
+              }
+            }
+            return { ok: false, note: 'API đang bận' };
+          })(),
+        ]);
+
+        results[idx] = {
+          ...base,
+          username,
+          searchLive: sOut.ok,
+          hitCaptcha: sOut.captcha,
+          searchNote: sOut.note,
+          affLive: cOut.ok,
+          affNote: cOut.note,
+        };
+      }
+    })
+  );
+
+  return {
+    ok: true,
+    total: results.length,
+    searchLiveCount: results.filter((r) => r.searchLive).length,
+    captchaCount: results.filter((r) => r.hitCaptcha).length,
+    affLiveCount: results.filter((r) => r.affLive).length,
+    deadOrNoProxyCount: results.filter((r) => !r.hasProxy || !r.proxyAlive || !r.hasSpcSt).length,
     results,
   };
 }

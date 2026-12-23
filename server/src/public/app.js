@@ -762,6 +762,141 @@
     }
   });
 
+  document.getElementById('btnCheckLiveCaptchaPool')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnCheckLiveCaptchaPool');
+    const msg = document.getElementById('affPoolStatusMsg');
+    const box = document.getElementById('sfPoolHealthReport');
+    const rawText = String(sfPoolInput?.value || '').trim();
+    if (!rawText) {
+      if (msg) {
+        msg.textContent = 'Ô Danh sách Cookie Shopee SG đang trống — hãy dán ít nhất 1 dòng Cookie | Proxy.';
+        msg.className = 'status-msg text-orange';
+      }
+      if (box) box.classList.add('hidden');
+      return;
+    }
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '⏳ Đang test Captcha & HH...';
+    if (msg) {
+      msg.textContent = '🔍 Đang kiểm tra thực tế từng Cookie trên Shopee SG (test Cào Tìm SP bị Captcha 418 không + test đọc Hoa Hồng Affiliate)...';
+      msg.className = 'status-msg text-blue';
+    }
+    try {
+      const rep = await api('/api/shopee/cookie-pool/check-live-captcha', {
+        method: 'POST',
+        body: JSON.stringify({ storefrontPoolText: rawText }),
+      });
+      if (msg) {
+        const parts = [
+          `✅ Cào SP sống: ${rep.searchLiveCount}/${rep.total}`,
+          rep.captchaCount ? `🚨 Dính Captcha (418): ${rep.captchaCount}` : '',
+          `💰 Check HH Affiliate sống: ${rep.affLiveCount}/${rep.total}`,
+          rep.deadOrNoProxyCount ? `⚠️ Thiếu/lỗi Proxy: ${rep.deadOrNoProxyCount}` : '',
+        ].filter(Boolean);
+        msg.textContent = `Kết quả Test Live Shopee SG: ${parts.join(' · ')}`;
+        msg.className =
+          'status-msg ' + (rep.searchLiveCount > 0 ? (rep.captchaCount > 0 ? 'text-orange' : 'text-green') : 'text-red');
+      }
+      if (box) {
+        const rowsHtml = (rep.results || [])
+          .map((r) => {
+            const searchBadge = r.searchLive
+              ? `<span class="badge badge-green">${esc(r.searchNote)}</span>`
+              : r.hitCaptcha
+              ? `<span class="badge badge-red">${esc(r.searchNote)}</span>`
+              : `<span class="badge badge-orange">${esc(r.searchNote)}</span>`;
+            const affBadge = r.affLive
+              ? `<span class="badge badge-green">${esc(r.affNote)}</span>`
+              : `<span class="badge badge-gray">${esc(r.affNote)}</span>`;
+            const prCell = r.hasProxy
+              ? `<div class="mono" style="font-size:11px;word-break:break-all;">${esc(r.proxyHost)}</div><div style="font-size:11px;">${
+                  r.proxyAlive
+                    ? `<span class="text-green">✓ ${r.latencyMs}ms${r.exitIp ? ` · ${esc(r.exitIp)} ${esc(r.countryCode || '')}` : ''}</span>`
+                    : '<span class="text-red">❌ Proxy chết</span>'
+                }</div>`
+              : '<span class="text-orange">⚠️ Thiếu Proxy</span>';
+            const userSub = r.username ? `<div class="prod-sub">${esc(r.username)}</div>` : '';
+            return `<tr>
+              <td>#${r.index}</td>
+              <td class="mono" style="font-size:11.5px;">${esc(r.spcU)}${userSub}</td>
+              <td>${prCell}</td>
+              <td>${searchBadge}</td>
+              <td>${affBadge}</td>
+            </tr>`;
+          })
+          .join('');
+        const splitAffOnlyCount = (rep.results || []).filter((r) => !r.searchLive && r.affLive).length;
+        const actionBtns = [];
+        if (splitAffOnlyCount > 0) {
+          actionBtns.push(
+            `<button type="button" id="btnMoveCaptchaAffToAffPool" class="btn btn-ghost btn-xs" title="Chuyển các nick bị Captcha tìm kiếm nhưng vẫn sống Affiliate sang ô Cookie Affiliate riêng bên dưới để chuyên check hoa hồng!">💡 Chuyển ${splitAffOnlyCount} nick bị Captcha nhưng sống HH sang ô Affiliate riêng</button>`
+          );
+        }
+        const deadAllCount = (rep.results || []).filter((r) => !r.searchLive && !r.affLive).length;
+        if (deadAllCount > 0) {
+          actionBtns.push(
+            `<button type="button" id="btnRemoveDeadLiveCookies" class="btn btn-ghost btn-xs">🧹 Xoá ${deadAllCount} nick chết cả Cào &amp; HH</button>`
+          );
+        }
+        const toolbarHtml = actionBtns.length
+          ? `<div style="margin-bottom:8px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">${actionBtns.join('')}</div>`
+          : '';
+        box.innerHTML = `${toolbarHtml}<div class="table-wrap" style="max-height:260px;overflow:auto;"><table><thead><tr><th>#</th><th>SPC_U / Nick</th><th>Proxy &amp; IP</th><th>Cào Tìm SP</th><th>Check Hoa Hồng</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+        box.classList.remove('hidden');
+
+        document.getElementById('btnRemoveDeadLiveCookies')?.addEventListener('click', () => {
+          const deadSet = new Set((rep.results || []).filter((r) => !r.searchLive && !r.affLive).map((r) => r.index));
+          const lines = String(sfPoolInput.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          let activeIdx = 0;
+          const kept = [];
+          for (const l of lines) {
+            if (l.startsWith('#')) { kept.push(l); continue; }
+            activeIdx++;
+            if (!deadSet.has(activeIdx)) kept.push(l);
+          }
+          sfPoolInput.value = kept.join('\n');
+          updatePoolCounters();
+          box.classList.add('hidden');
+          if (msg) {
+            msg.textContent = `🧹 Đã xoá ${deadSet.size} dòng chết — hãy bấm "💾 Lưu tài khoản" để áp dụng!`;
+            msg.className = 'status-msg text-green';
+          }
+        });
+
+        document.getElementById('btnMoveCaptchaAffToAffPool')?.addEventListener('click', () => {
+          const affOnlySet = new Set((rep.results || []).filter((r) => !r.searchLive && r.affLive).map((r) => r.index));
+          const lines = String(sfPoolInput.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          let activeIdx = 0;
+          const keptSf = [];
+          const movedAff = String(affPoolInput?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          for (const l of lines) {
+            if (l.startsWith('#')) { keptSf.push(l); continue; }
+            activeIdx++;
+            if (affOnlySet.has(activeIdx)) movedAff.push(l);
+            else keptSf.push(l);
+          }
+          sfPoolInput.value = keptSf.join('\n');
+          if (affPoolInput) affPoolInput.value = [...new Set(movedAff)].join('\n');
+          updatePoolCounters();
+          box.classList.add('hidden');
+          if (msg) {
+            msg.textContent = `💡 Đã tách ${affOnlySet.size} nick dính Captcha tìm kiếm sang ô Cookie Affiliate riêng để chuyên check hoa hồng! Hãy bấm "💾 Lưu tài khoản".`;
+            msg.className = 'status-msg text-green';
+          }
+        });
+      }
+    } catch (e) {
+      if (msg) {
+        msg.textContent = '✕ Lỗi Test Live Cookie: ' + e.message;
+        msg.className = 'status-msg text-red';
+      }
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
   document.getElementById('btnCheckLiveAffCookie').addEventListener('click', async () => {
     const msg = document.getElementById('affPoolStatusMsg');
     const btn = document.getElementById('btnCheckLiveAffCookie');

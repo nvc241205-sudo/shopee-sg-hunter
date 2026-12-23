@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.13.1",
-  "build": 34,
-  "releasedAt": "2026-12-23T04:30:44.415Z",
-  "notes": "Fix triet de loi rot link khi dat 32 luong check HH lam tran hang doi 24 cua Viet69: dieu phoi tong luong in-flight <= 18 (12 luong HH toi uu), tu dong retry + giu nguyen lo 6 SP khong bao gio bo sot link khi API ban, va luu 100% link tho Pha 2A vao kho SQLite agent_scraped_links"
+  "version": "2.13.2",
+  "build": 35,
+  "releasedAt": "2026-12-23T08:16:37.294Z",
+  "notes": "Them nut Test Song / Captcha (Live) trong Tab Ket noi & Tai khoan: kiem tra thuc te tung Cookie | Proxy tren Shopee SG xem nick nao con song Cao Tim SP, nick nao dinh Captcha Gate 418, nick nao song Check Hoa Hong Affiliate va 1-click tach/xoa nick chet"
 }

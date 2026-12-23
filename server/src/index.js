@@ -108,6 +108,7 @@ import {
   importExistingPoolToAccounts,
   importShopeeJsonEntries,
   checkStorefrontCookieProxyPool,
+  checkLiveShopeeCookieCaptchaPool,
 } from './shopee-cookie-sync.js';
 import {
   getAgentPipelineConfig,
@@ -1308,6 +1309,17 @@ export async function startServer(opts = {}) {
             rawText = String(resCfg.pools?.storefrontPoolText || '');
           }
           const out = await checkStorefrontCookieProxyPool(rawText);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/shopee/cookie-pool/check-live-captcha') {
+        const body = await readJsonBody(req);
+        try {
+          const rawText = String(body.storefrontPoolText ?? body.text ?? '');
+          const out = await checkLiveShopeeCookieCaptchaPool(db, rawText);
           return sendJson(res, 200, out);
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
