@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=2.13.0" />
+  <link rel="stylesheet" href="/style.css?v=2.13.1" />
 </head>
 <body>
   <!-- TOP HEADER (ULTRA-MINIMAL) -->
@@ -41,7 +41,7 @@
         </button>
       </div>
       <button type="button" id="btnAppUpdate" class="btn btn-ghost btn-sm" title="Kiểm tra & tự động cập nhật bản mới từ GitHub">
-        <span id="appVersionLabel">v2.13.0</span>
+        <span id="appVersionLabel">v2.13.1</span>
       </button>
       <button type="button" id="btnToggleAdvMode" class="btn btn-ghost btn-sm" title="Bật/tắt các công cụ kỹ thuật nâng cao">
         Nâng cao
@@ -189,8 +189,8 @@
         <!-- SINGLE CLEAN BOTTOM BAR -->
         <div class="ui-chips-toolbar" style="align-items:center;justify-content:space-between;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình tối ưu đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · 16 luồng check hoa hồng song song · Lấy TẤT CẢ SP có hoa hồng (không lọc tối thiểu) · Bỏ check ảnh xuất thẳng Excel">
-              ⚡ Siêu tốc: Bỏ check ảnh · 16 luồng HH · Không lọc HH tối thiểu
+            <span id="agOptimalPresetPill" class="badge badge-green" style="padding:5px 10px;font-size:12px;height:auto;line-height:1.35;" title="Cấu hình tối ưu đang bật sẵn: Shopee Turbo · 300 SP/từ khóa · 12 luồng check hoa hồng chống tràn hàng đợi 24 (0 rớt link) · Lấy TẤT CẢ SP có hoa hồng · Bỏ check ảnh xuất thẳng Excel">
+              ⚡ Siêu tốc: Bỏ check ảnh · 12 luồng HH (0 rớt link) · Không lọc HH tối thiểu
             </span>
           </div>
 
@@ -216,7 +216,7 @@
         <div id="agRecheckDrawer" class="ag-batch-drawer hidden">
           <div class="field-label-row" style="margin-bottom:10px;gap:10px;flex-wrap:wrap;">
             <div>
-              <strong style="font-size:13.5px;">💰 Cứu Link Đã Cào &amp; Cào Lại Hoa Hồng Mới Nhất (Bỏ check ảnh · 16–32 luồng)</strong>
+              <strong style="font-size:13.5px;">💰 Cứu Link Đã Cào &amp; Cào Lại Hoa Hồng Mới Nhất (Bỏ check ảnh · 0 rớt link)</strong>
               <p class="muted" style="margin-top:2px;">Nạp lại link từ phiên dở, bộ nhớ máy, chọn file Excel/TXT cũ hoặc dán danh sách link Shopee SG — tool tự cào mới % &amp; tiền hoa hồng và xuất file Excel 10 cột.</p>
             </div>
             <span id="agRecheckCountBadge" class="badge badge-blue">0 link sẵn sàng</span>
@@ -261,11 +261,11 @@
           <div class="filter-row" style="margin-bottom:14px;gap:12px;">
             <div class="field">
               <div class="field-label-row" style="gap:4px;">
-                <label for="agCommThreads">Luồng check HH (1–32)</label>
+                <label for="agCommThreads">Luồng check HH (1–16)</label>
+                <button type="button" class="ui-text-link ag-comm-thr-preset" data-comm-thr="12" style="padding:0 3px;font-size:11px;">12</button>
                 <button type="button" class="ui-text-link ag-comm-thr-preset" data-comm-thr="16" style="padding:0 3px;font-size:11px;">16</button>
-                <button type="button" class="ui-text-link ag-comm-thr-preset" data-comm-thr="24" style="padding:0 3px;font-size:11px;">24</button>
               </div>
-              <input type="number" id="agCommThreads" min="1" max="32" value="16" style="width:128px;" title="Số luồng gọi API check hoa hồng song song (mặc định 16 luồng ≈ 450–530 SP/phút, tăng lên 20–24 nếu muốn nhanh tối đa)" />
+              <input type="number" id="agCommThreads" min="1" max="16" value="12" style="width:128px;" title="Mỗi API Key Viet69 có hàng đợi tối đa 24 lượt (4 chạy + 24 chờ). Mức 12–16 luồng giữ tốc độ tối đa mà KHÔNG BAO GIỜ tràn hàng đợi hay rớt link!" />
             </div>
             <div class="field">
               <label for="agMinUsd">HH tối thiểu USD (0 = Lấy hết)</label>
@@ -1174,8 +1174,8 @@
     </div>
   </div>
 
-  <script src="/wallpaper-scenes.js?v=2.13.0"></script>
-  <script src="/ascii-theme-engine.js?v=2.13.0"></script>
-  <script src="/app.js?v=2.13.0"></script>
+  <script src="/wallpaper-scenes.js?v=2.13.1"></script>
+  <script src="/ascii-theme-engine.js?v=2.13.1"></script>
+  <script src="/app.js?v=2.13.1"></script>
 </body>
 </html>

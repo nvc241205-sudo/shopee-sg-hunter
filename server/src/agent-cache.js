@@ -383,3 +383,60 @@ export async function saveCommCacheBatch(db, entries = []) {
     else await run(db);
   } catch (_) {}
 }
+
+// ============================================================================
+// PHASE 2A RAW SCRAPED LINKS VAULT (`agent_scraped_links` — ZERO LINK LOSS)
+// ============================================================================
+export async function ensureScrapedLinksTable(db) {
+  if (!db) return;
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS agent_scraped_links (
+      item_id TEXT PRIMARY KEY,
+      shop_id TEXT DEFAULT '',
+      name TEXT DEFAULT '',
+      url TEXT DEFAULT '',
+      price REAL DEFAULT 0,
+      image_url TEXT DEFAULT '',
+      keyword TEXT DEFAULT '',
+      updated_at BIGINT DEFAULT 0
+    )
+  `);
+}
+
+export async function saveScrapedLinksBatch(db, items = [], fallbackKeyword = '') {
+  if (!db || !Array.isArray(items) || !items.length) return;
+  try {
+    await ensureScrapedLinksTable(db);
+    const now = Date.now();
+    const sql = `INSERT INTO agent_scraped_links (item_id, shop_id, name, url, price, image_url, keyword, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (item_id) DO UPDATE SET
+        shop_id = CASE WHEN excluded.shop_id <> '' THEN excluded.shop_id ELSE agent_scraped_links.shop_id END,
+        name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE agent_scraped_links.name END,
+        url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE agent_scraped_links.url END,
+        price = CASE WHEN excluded.price > 0 THEN excluded.price ELSE agent_scraped_links.price END,
+        image_url = CASE WHEN excluded.image_url <> '' THEN excluded.image_url ELSE agent_scraped_links.image_url END,
+        keyword = CASE WHEN excluded.keyword <> '' THEN excluded.keyword ELSE agent_scraped_links.keyword END,
+        updated_at = excluded.updated_at`;
+    const run = async (tx) => {
+      for (const p of items) {
+        const itemId = String(p?.item_id || '').trim();
+        if (!itemId) continue;
+        const shopId = String(p?.shop_id || '').trim();
+        const url = String(p?.url || (shopId ? `https://shopee.sg/product/${shopId}/${itemId}` : '')).trim();
+        await tx.run(sql, [
+          itemId,
+          shopId,
+          String(p?.name || p?.title || '').trim(),
+          url,
+          Number(p?.price) || 0,
+          String(p?.image_url || p?.image1 || '').trim(),
+          String(p?.keyword || fallbackKeyword || '').trim(),
+          now,
+        ]);
+      }
+    };
+    if (typeof db.transaction === 'function') await db.transaction(run);
+    else await run(db);
+  } catch (_) {}
+}

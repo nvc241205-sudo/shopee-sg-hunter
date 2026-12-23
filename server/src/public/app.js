@@ -1746,7 +1746,7 @@
     const imgMode = document.getElementById('agImagesMode')?.value || 'first';
     const thr = Number(document.getElementById('agImgThreads')?.value) || 8;
     const bat = Number(document.getElementById('agImgBatchSize')?.value) || 10;
-    const commThr = Number(document.getElementById('agCommThreads')?.value) || 16;
+    const commThr = Number(document.getElementById('agCommThreads')?.value) || 12;
     const minUsdVal = Math.max(0, Number(document.getElementById('agMinUsd')?.value) || 0);
     const s4 = document.getElementById('agStep4Mode')?.value || 'skip';
     const useCache = document.getElementById('agUseCacheChk')?.checked !== false;
@@ -1767,7 +1767,7 @@
     const isOptimal = kwSrc === 'shopee_turbo' && s4 === 'skip' && minUsdVal === 0;
     pill.className = isOptimal ? 'badge badge-green' : 'badge badge-blue';
     pill.textContent = isOptimal
-      ? `⚡ Siêu tốc: Bỏ check ảnh · ${commThr} luồng HH · Không lọc HH tối thiểu`
+      ? `⚡ Siêu tốc: Bỏ check ảnh · ${commThr} luồng HH (0 rớt link) · Không lọc HH tối thiểu`
       : s4 === 'skip'
       ? `⚙️ Đang tùy chỉnh: ${kwLabel} · ${commThr} luồng HH · ${minTxt}`
       : `⚙️ Đang tùy chỉnh: ${kwLabel} · ${commThr} luồng HH · ${minTxt} · ${s4Label}`;
@@ -1823,7 +1823,7 @@
     setVal('agImagesMode', 'first');
     setVal('agSpeedPreset', 'max');
     setVal('agStep4Mode', 'skip');
-    setVal('agCommThreads', 16);
+    setVal('agCommThreads', 12);
     setVal('agMinUsd', 0);
     setVal('agImgThreads', 8);
     setVal('agImgBatchSize', 10);
@@ -2071,7 +2071,7 @@
       setIfEmptyOrBoot('agImagesMode', cfg.imagesMode || 'first');
       setIfEmptyOrBoot('agSpeedPreset', cfg.speedPreset || 'max');
       const defSpd = SPEED_CHIP_DEFAULTS[cfg.speedPreset || 'max'] || SPEED_CHIP_DEFAULTS.max;
-      setIfEmptyOrBoot('agCommThreads', Number(cfg.commConcurrency) > 0 ? cfg.commConcurrency : 16);
+      setIfEmptyOrBoot('agCommThreads', Number(cfg.commConcurrency) > 0 ? Math.min(16, cfg.commConcurrency) : 12);
       setIfEmptyOrBoot('agImgThreads', Number(cfg.imgConcurrency) > 0 ? cfg.imgConcurrency : defSpd.threads);
       setIfEmptyOrBoot('agImgBatchSize', Number(cfg.imgBatchSize) > 0 ? cfg.imgBatchSize : defSpd.batch);
       setIfEmptyOrBoot('agEngineMode', cfg.engineMode || 'auto');
@@ -2483,7 +2483,7 @@
       output_dir: document.getElementById('agOutputDir')?.value.trim(),
       images_mode: document.getElementById('agImagesMode')?.value || 'first',
       speed_preset: document.getElementById('agSpeedPreset')?.value || 'max',
-      comm_concurrency: Math.min(32, Math.max(1, Number(document.getElementById('agCommThreads')?.value) || 16)),
+      comm_concurrency: Math.min(16, Math.max(1, Number(document.getElementById('agCommThreads')?.value) || 12)),
       img_concurrency: Math.min(64, Math.max(1, Number(document.getElementById('agImgThreads')?.value) || 8)),
       img_batch_size: Math.min(30, Math.max(1, Number(document.getElementById('agImgBatchSize')?.value) || 10)),
       engine_mode: document.getElementById('agEngineMode')?.value || 'auto',

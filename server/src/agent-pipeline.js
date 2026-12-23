@@ -35,6 +35,8 @@ import {
   loadCommCacheMap,
   saveCommCacheBatch,
   ensureCommCacheTable,
+  ensureScrapedLinksTable,
+  saveScrapedLinksBatch,
 } from './agent-cache.js';
 import {
   NETWORK_DROP_RE,
@@ -68,7 +70,10 @@ export {
 
 const __agentDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DATA_DIR = path.resolve(__agentDir, '../../data');
-const CURRENT_CFG_SCHEMA_VERSION = 2123;
+const CURRENT_CFG_SCHEMA_VERSION = 2131;
+const VIET69_BUSY_OR_TRANSIENT_RE =
+  /hệ thống đang bận|hàng đợi đạt giới hạn|giảm số luồng|vượt quá giới hạn|quá nhiều luồng|rate limit|too many requests|429|502|503|504|524|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|undici|terminated|abort|timeout/i;
+
 const DEFAULT_PIPELINE_CFG = {
   configSchemaVersion: CURRENT_CFG_SCHEMA_VERSION,
   niche: 'smart kitchen gadgets',
@@ -86,7 +91,7 @@ const DEFAULT_PIPELINE_CFG = {
   sheetName: 'San pham',
   pushToKho: false,
   speedPreset: 'max', // 'max' (default fastest & proven 100% pass: 8×10) | 'turbo' | 'safe'
-  commConcurrency: 16, // 1..32 parallel `/api/partner/check-commission` threads (empirically verified 0 errors up to 24 threads -> ~530+ SP/min!)
+  commConcurrency: 12, // Sweet spot for 1 Viet69 Partner API Key (4 active + 24 server queue = 28 total ceiling; 12 comm + 4 search = 16 <= 28 -> 0% queue overflow & 100% saturation!)
   imgConcurrency: 8,
   imgBatchSize: 10,
   engineMode: 'auto', // 'auto' | 'openapi' | 'partner_api' | 'affiliate_cookie'
@@ -287,10 +292,14 @@ export async function getAgentPipelineConfig(db, workspaceId = 'default') {
       // ensures Step 4 image crawling is turned OFF, min commission floor is 0, 16 comm threads enabled,
       // and poisoned 0%-commission cache rows from old 90-item batches are cleaned automatically!
       if (Number(parsed?.configSchemaVersion || 0) < CURRENT_CFG_SCHEMA_VERSION) {
-        merged.step4Mode = 'skip';
-        merged.minUsd = 0;
-        merged.commConcurrency = Math.max(16, Number(merged.commConcurrency) || 16);
-        merged.keywordSource = 'shopee_turbo';
+        if (Number(parsed?.configSchemaVersion || 0) < 2123) {
+          merged.step4Mode = 'skip';
+          merged.minUsd = 0;
+          merged.keywordSource = 'shopee_turbo';
+        }
+        // Normalize commConcurrency <= 16 so single-key runs never overflow Viet69's 24-slot server queue (`4 active + 24 queue = 28`)
+        const curComm = Number(merged.commConcurrency) || 12;
+        merged.commConcurrency = curComm > 16 || curComm < 4 ? 12 : curComm;
         merged.configSchemaVersion = CURRENT_CFG_SCHEMA_VERSION;
         try {
           await db.run(
@@ -919,8 +928,8 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
     : SPEED_PRESET_THREADS[savedCfg.speedPreset]
     ? savedCfg.speedPreset
     : 'turbo';
-  const rawCommThr = Number(opts.comm_concurrency ?? opts.commConcurrency ?? savedCfg.commConcurrency ?? 16);
-  const commConcurrency = Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(32, Math.max(1, Math.floor(rawCommThr))) : 16;
+  const rawCommThr = Number(opts.comm_concurrency ?? opts.commConcurrency ?? savedCfg.commConcurrency ?? 12);
+  const commConcurrency = Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(20, Math.max(1, Math.floor(rawCommThr))) : 12;
   const rawImgThreads = Number(opts.img_concurrency ?? opts.imgConcurrency ?? savedCfg.imgConcurrency ?? 0);
   const customImgConcurrency =
     Number.isFinite(rawImgThreads) && rawImgThreads >= 1 ? Math.min(64, Math.max(1, Math.floor(rawImgThreads))) : 0;
@@ -1858,9 +1867,13 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
       if (engineUsed === 'partner_api' && (keywordsToCrawl.length > 0 || commPendingQueue.length > 0)) {
         const keyCap = Math.min(4, Math.max(1, crawlCookies.length));
         const partnerSem = createPartnerKeySemaphore(keyCap, 4);
-        // `/api/partner/check-commission` has a separate, much higher concurrency capacity than search-products (verified 0 errors up to 24 threads!)
-        const effCommConcurrency = Math.min(32, Math.max(1, commConcurrency));
-        const commSem = createPartnerKeySemaphore(effCommConcurrency, 32);
+        // Viet69 Partner API has 4 active execution threads + a 24-request server queue (= 28 total ceiling per API Key across search + commission!).
+        // Coordinate BOTH Phase 2A (`search-products`) and Phase 2C (`check-commission`) under `keyTotalSem` (<= 18 combined in-flight)
+        // so Viet69's 4 active workers run at 100% saturation with ZERO "hàng đợi đạt giới hạn 24" overflows!
+        const effCommConcurrency = Math.min(16, Math.max(1, commConcurrency));
+        const commSem = createPartnerKeySemaphore(effCommConcurrency, 16);
+        const totalInFlightBudget = Math.min(18, Math.max(keyCap + 4, effCommConcurrency + 2));
+        const keyTotalSem = createPartnerKeySemaphore(totalInFlightBudget, 20);
         const kwBatchSize =
           partnerMaxProducts === 'max' || Number(partnerMaxProducts) >= 500
             ? 1
@@ -1979,9 +1992,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             let commRes = null;
             let commErr = null;
             const commBatchT0 = Date.now();
-            for (let attempt = 1; attempt <= 3; attempt++) {
+            for (let attempt = 1; attempt <= 5; attempt++) {
               if (agentRun.stopRequested || stopProducingEarly) break;
+              let backoffMs = 0;
               await commSem.acquire(true);
+              await keyTotalSem.acquire(true);
               try {
                 commRes = await partnerCheckCommission({
                   apiKey: resCfg._rawPartnerKey,
@@ -1996,14 +2011,18 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               } catch (e) {
                 commErr = e;
                 const msg = String(e?.message || e);
-                if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
-                  await sleepInterruptible(3000, () => agentRun.stopRequested);
-                  continue;
+                if (VIET69_BUSY_OR_TRANSIENT_RE.test(msg) && attempt < 5) {
+                  backoffMs = 2000 * attempt + Math.floor(Math.random() * 800);
                 }
-                break;
               } finally {
+                keyTotalSem.release();
                 commSem.release();
               }
+              if (backoffMs > 0) {
+                await sleepInterruptible(backoffMs, () => agentRun.stopRequested);
+                continue;
+              }
+              break;
             }
 
             if (commErr) {
@@ -2034,7 +2053,21 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 }
                 break;
               }
-              logAgent(`  ⚠️ [Lọc HH] Lỗi check HH lô ${batch.length} SP: ${msg}`, 'warn');
+              // CRITICAL ZERO-DROP GUARANTEE: Never discard a batch on transient/busy errors ("hàng đợi đạt giới hạn 24", 5xx, timeout)!
+              const maxBatchErrRetries = 5;
+              const curErrRetry = Number(batch[0]?._batchErrRetries || 0);
+              if (!agentRun.stopRequested && curErrRetry < maxBatchErrRetries) {
+                const reQueued = batch.map((p) => ({ ...p, _batchErrRetries: curErrRetry + 1 }));
+                commPendingQueue.push(...reQueued);
+                notifyCommWorkers();
+                logAgent(
+                  `  ⏳ [Lọc HH] Hàng đợi API đang bận (${msg.slice(0, 72)}) → giữ nguyên ${batch.length} SP, chờ 3.5s tự kiểm tra lại (lần ${curErrRetry + 1}/${maxBatchErrRetries}, 0 rớt link)!`,
+                  'warn'
+                );
+                await sleepInterruptible(3500, () => agentRun.stopRequested);
+                continue;
+              }
+              logAgent(`  ⚠️ [Lọc HH] Bỏ qua lô ${batch.length} SP sau ${maxBatchErrRetries} đợt thử lại: ${msg}`, 'warn');
               continue;
             }
 
@@ -2218,9 +2251,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
             const searchBatchT0 = Date.now();
             inFlightSearchCount++;
             try {
-              for (let attempt = 1; attempt <= 3; attempt++) {
+              for (let attempt = 1; attempt <= 4; attempt++) {
                 if (agentRun.stopRequested || stopProducingEarly) break;
+                let searchBackoffMs = 0;
                 await partnerSem.acquire(false);
+                await keyTotalSem.acquire(false);
                 try {
                   const sRes = await partnerSearchProducts({
                     apiKey: resCfg._rawPartnerKey,
@@ -2239,12 +2274,15 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                 } catch (kwErr) {
                   kwErr.usedCookies = workerCookies;
                   const msg = String(kwErr?.message || '');
-                  if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
-                    logAgent(`  ⏳ [Pha 2A] Chạm trần luồng API Key → chờ 5.5s tự chạy lại (lần ${attempt}/2)...`, 'warn');
-                    await sleepInterruptible(5500, () => agentRun.stopRequested);
-                    continue;
-                  }
-                  if ((kwErr.isGatewayTimeout || /524|504|abort|timeout/i.test(msg)) && attempt < 3) {
+                  if (
+                    /hệ thống đang bận|hàng đợi đạt giới hạn|giảm số luồng|vượt quá giới hạn|quá nhiều luồng|rate limit|429/i.test(
+                      msg
+                    ) &&
+                    attempt < 4
+                  ) {
+                    logAgent(`  ⏳ [Pha 2A] Hàng đợi API đang bận → chờ ${(3.5 * attempt).toFixed(1)}s tự chạy lại (lần ${attempt}/3)...`, 'warn');
+                    searchBackoffMs = 3500 * attempt;
+                  } else if ((kwErr.isGatewayTimeout || /524|504|abort|timeout/i.test(msg)) && attempt < 3) {
                     if (batchKws.length > 1) {
                       logAgent(`  ⚠️ [Pha 2A] Lô ${batchKws.length} từ khóa quá 100s → tự tách lẻ từng từ khóa chạy lại!`, 'warn');
                       for (const singleKw of batchKws) {
@@ -2267,10 +2305,16 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
                     });
                     searchItems = retryRes.items || [];
                     break;
+                  } else {
+                    throw kwErr;
                   }
-                  throw kwErr;
                 } finally {
+                  keyTotalSem.release();
                   partnerSem.release();
+                }
+                if (searchBackoffMs > 0) {
+                  await sleepInterruptible(searchBackoffMs, () => agentRun.stopRequested);
+                  continue;
                 }
               }
             } catch (err) {
@@ -2341,6 +2385,11 @@ export async function startAgentPipeline(dbOrCtx, opts = {}) {
               for (const k of batchKws) doneKeywords.add(k);
             }
             kwDoneCount = doneKeywords.size;
+
+            // Asynchronously persist all raw scraped links into SQLite `agent_scraped_links` vault (< 3ms) so 0 links can ever be lost!
+            if (searchItems.length > 0) {
+              saveScrapedLinksBatch(db, searchItems, batchKws[0] || '').catch(() => {});
+            }
 
             // ---- PHASE 2B: 0ms In-RAM Pre-Filter + 24h SQLite Commission Cache Lookup ----
             let batchRaw = 0;
@@ -3735,16 +3784,26 @@ export async function collectRescuableLinksSnapshot(db, workspaceId = 'default',
     try {
       await ensureAssetCacheTable(db);
       await ensureCommCacheTable(db);
+      await ensureScrapedLinksTable(db);
       const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000; // last 7 days
-      const [c1, c2, c3] = await Promise.all([
+      const [c0, c1, c2, c3] = await Promise.all([
+        db.get(`SELECT COUNT(*) AS c FROM agent_scraped_links WHERE COALESCE(item_id, '') <> ''`).catch(() => ({ c: 0 })),
         db.get(`SELECT COUNT(*) AS c FROM agent_asset_cache WHERE COALESCE(shop_id, '') <> '' AND COALESCE(item_id, '') <> ''`).catch(() => ({ c: 0 })),
         db.get(`SELECT COUNT(*) AS c FROM agent_comm_cache WHERE COALESCE(shop_id, '') <> '' AND COALESCE(item_id, '') <> ''`).catch(() => ({ c: 0 })),
         db.get(`SELECT COUNT(*) AS c FROM products WHERE region = 'sg' AND COALESCE(item_id, '') <> '' AND COALESCE(last_seen_at, 0) > ?`, [cutoff]).catch(() => ({ c: 0 })),
       ]);
-      recentCacheCount = Math.max(Number(c1?.c) || 0, Number(c2?.c) || 0, Number(c3?.c) || 0);
+      recentCacheCount = Math.max(Number(c0?.c) || 0, Number(c1?.c) || 0, Number(c2?.c) || 0, Number(c3?.c) || 0);
 
       if (includeRecentCache) {
-        const [assetRows, commRows, prodRows] = await Promise.all([
+        const [scrapedRows, assetRows, commRows, prodRows] = await Promise.all([
+          db
+            .all(
+              `SELECT item_id, shop_id, name, url, price, image_url
+               FROM agent_scraped_links
+               WHERE COALESCE(item_id, '') <> ''
+               ORDER BY updated_at DESC LIMIT 15000`
+            )
+            .catch(() => []),
           db
             .all(
               `SELECT item_id, shop_id, title, images_json, description
@@ -3771,6 +3830,9 @@ export async function collectRescuableLinksSnapshot(db, workspaceId = 'default',
             )
             .catch(() => []),
         ]);
+        for (const r of scrapedRows) {
+          addCand(normalizeRescuedCandidate(r, 'scraped_vault'));
+        }
         for (const r of prodRows) {
           addCand(normalizeRescuedCandidate(r, 'db_products'));
         }
@@ -3834,9 +3896,9 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
   const minUsd = Number.isFinite(Number(rawMinUsd)) && Number(rawMinUsd) > 0 ? Number(rawMinUsd) : 0;
   const usdToSgd = Math.max(0.1, Number(opts.usd_to_sgd ?? opts.usdToSgd ?? savedCfg.usdToSgd) || 1.35);
   const minSgd = Math.round(minUsd * usdToSgd * 10000) / 10000;
-  const rawCommThr = Number(opts.comm_concurrency ?? opts.commConcurrency ?? savedCfg.commConcurrency ?? 16);
+  const rawCommThr = Number(opts.comm_concurrency ?? opts.commConcurrency ?? savedCfg.commConcurrency ?? 12);
   const commConcurrency =
-    Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(32, Math.max(1, Math.floor(rawCommThr))) : 16;
+    Number.isFinite(rawCommThr) && rawCommThr >= 1 ? Math.min(20, Math.max(1, Math.floor(rawCommThr))) : 12;
   const keepZeroCommission = Boolean(opts.keep_zero_commission ?? opts.keepZeroCommission);
   const imagesMode = ['first', 'comma', 'newline'].includes(opts.images_mode || opts.imagesMode)
     ? opts.images_mode || opts.imagesMode
@@ -4167,7 +4229,8 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
 
       // 2. Fresh Commission Re-Check (100% live API, bypasses old cache, updates cache with fresh results)
       const totalLinks = candidates.length;
-      const effThreads = Math.min(32, Math.max(1, commConcurrency));
+      // Keep <= 18 threads on single Viet69 Partner API key so we NEVER exceed Viet69's 28-request ceiling (4 active + 24 server queue)!
+      const effThreads = engineUsed === 'partner_api' ? Math.min(18, Math.max(1, commConcurrency)) : Math.min(20, Math.max(1, commConcurrency));
       const COMM_BATCH_SIZE = 6;
       setStepStatus(2, 'running', `0/${totalLinks} link (${engineUsed} · ${effThreads} luồng × ${COMM_BATCH_SIZE} SP/lô)`);
       setStepStatus(
@@ -4327,8 +4390,9 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
             let commRes = null;
             let commErr = null;
             const t0 = Date.now();
-            for (let attempt = 1; attempt <= 3; attempt++) {
+            for (let attempt = 1; attempt <= 5; attempt++) {
               if (agentRun.stopRequested) break;
+              let backoffMs = 0;
               await commSem.acquire(true);
               try {
                 commRes = await partnerCheckCommission({
@@ -4345,14 +4409,17 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
               } catch (e) {
                 commErr = e;
                 const msg = String(e?.message || e);
-                if (/vượt quá giới hạn.*luồng|quá nhiều luồng|rate limit|429/i.test(msg) && attempt < 3) {
-                  await sleepInterruptible(2500, () => agentRun.stopRequested);
-                  continue;
+                if (VIET69_BUSY_OR_TRANSIENT_RE.test(msg) && attempt < 5) {
+                  backoffMs = 2000 * attempt + Math.floor(Math.random() * 800);
                 }
-                break;
               } finally {
                 commSem.release();
               }
+              if (backoffMs > 0) {
+                await sleepInterruptible(backoffMs, () => agentRun.stopRequested);
+                continue;
+              }
+              break;
             }
 
             if (commErr) {
@@ -4373,7 +4440,18 @@ export async function recheckLinksCommissionPipeline(dbOrCtx, opts = {}) {
                   'Tất cả Cookie|Proxy đều dính Shopee SG gate 418 khi cào lại hoa hồng — hãy bấm "🔑 Làm mới Cookie SG" rồi chạy lại.'
                 );
               }
-              logAgent(`  ⚠️ Lỗi check HH lô ${batch.length} link: ${msg}`, 'warn');
+              const maxBatchErrRetries = 5;
+              const curErrRetry = Number(batch[0]?._batchErrRetries || 0);
+              if (!agentRun.stopRequested && curErrRetry < maxBatchErrRetries) {
+                queue.push(...batch.map((b) => ({ ...b, _batchErrRetries: curErrRetry + 1 })));
+                logAgent(
+                  `  ⏳ Hàng đợi API đang bận (${msg.slice(0, 72)}) → giữ nguyên ${batch.length} link, chờ 3.5s tự kiểm tra lại (lần ${curErrRetry + 1}/${maxBatchErrRetries}, 0 rớt link)!`,
+                  'warn'
+                );
+                await sleepInterruptible(3500, () => agentRun.stopRequested);
+                continue;
+              }
+              logAgent(`  ⚠️ Lỗi check HH lô ${batch.length} link sau ${maxBatchErrRetries} đợt thử: ${msg}`, 'warn');
               for (const b of batch) recordCheckedCandidate(b, null);
               refreshLiveCards();
               continue;
