@@ -118,6 +118,8 @@ import {
   resumeAgentPipeline,
   exportCheckpointPartialResults,
   discardAgentCheckpoint,
+  collectRescuableLinksSnapshot,
+  recheckLinksCommissionPipeline,
   exportFilteredAgentResults,
   startAgentBatchQueue,
   getAgentScheduleConfig,
@@ -620,6 +622,30 @@ export async function startServer(opts = {}) {
       if (req.method === 'POST' && pathname === '/api/agent/pipeline/discard-checkpoint') {
         const out = discardAgentCheckpoint(workspaceId);
         return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/agent/pipeline/rescuable-links') {
+        try {
+          const snap = await collectRescuableLinksSnapshot(db, workspaceId, {
+            include_checkpoint: urlObj.searchParams.get('checkpoint') !== '0',
+            include_last_run: urlObj.searchParams.get('last_run') === '1',
+            include_latest_excel: urlObj.searchParams.get('latest_excel') === '1',
+            include_recent_cache: urlObj.searchParams.get('recent_cache') === '1',
+          });
+          return sendJson(res, 200, snap);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/agent/pipeline/recheck-links') {
+        try {
+          const body = await readJsonBody(req, 30 * 1024 * 1024);
+          const state = await recheckLinksCommissionPipeline({ db, workspaceId, dataDir }, body);
+          return sendJson(res, 200, { ok: state.status !== 'error', state });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/agent/pipeline/download') {

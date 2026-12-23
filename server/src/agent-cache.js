@@ -48,8 +48,16 @@ export function buildCheckpointSummaryFromObject(cp) {
     : keywords.filter((k) => !doneKeywords.includes(k));
   const completedItems = Array.isArray(cp.completedItems) ? cp.completedItems : [];
   const pendingProducts = Array.isArray(cp.pendingProducts) ? cp.pendingProducts : [];
-  if (!completedItems.length && !pendingProducts.length && !remainingKeywords.length) {
+  const commPendingProducts = Array.isArray(cp.commPendingProducts) ? cp.commPendingProducts : [];
+  if (!completedItems.length && !pendingProducts.length && !commPendingProducts.length && !remainingKeywords.length) {
     return { exists: false };
+  }
+  const uniqueIds = new Set();
+  for (const list of [completedItems, pendingProducts, commPendingProducts]) {
+    for (const it of list) {
+      const k = String(it?.item_id || it?.url || '').trim();
+      if (k) uniqueIds.add(k);
+    }
   }
   return {
     exists: true,
@@ -57,6 +65,8 @@ export function buildCheckpointSummaryFromObject(cp) {
     niche: String(cp.niche || ''),
     completedCount: completedItems.length,
     pendingCount: pendingProducts.length,
+    commPendingCount: commPendingProducts.length,
+    rescuedLinkCount: uniqueIds.size,
     doneKwCount: doneKeywords.length,
     remainingKwCount: remainingKeywords.length,
     totalKwCount: keywords.length,
@@ -76,8 +86,9 @@ export function readCheckpointFile(wsId = 'default') {
     if (!parsed || typeof parsed !== 'object') return null;
     const completed = Array.isArray(parsed.completedItems) ? parsed.completedItems : [];
     const pending = Array.isArray(parsed.pendingProducts) ? parsed.pendingProducts : [];
+    const commPending = Array.isArray(parsed.commPendingProducts) ? parsed.commPendingProducts : [];
     const remainingKws = Array.isArray(parsed.remainingKeywords) ? parsed.remainingKeywords : [];
-    if (!completed.length && !pending.length && !remainingKws.length) return null;
+    if (!completed.length && !pending.length && !commPending.length && !remainingKws.length) return null;
     return parsed;
   } catch (_) {
     return null;

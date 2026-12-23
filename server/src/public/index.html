@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=2.12.3" />
+  <link rel="stylesheet" href="/style.css?v=2.13.0" />
 </head>
 <body>
   <!-- TOP HEADER (ULTRA-MINIMAL) -->
@@ -41,7 +41,7 @@
         </button>
       </div>
       <button type="button" id="btnAppUpdate" class="btn btn-ghost btn-sm" title="Kiểm tra & tự động cập nhật bản mới từ GitHub">
-        <span id="appVersionLabel">v2.11.0</span>
+        <span id="appVersionLabel">v2.13.0</span>
       </button>
       <button type="button" id="btnToggleAdvMode" class="btn btn-ghost btn-sm" title="Bật/tắt các công cụ kỹ thuật nâng cao">
         Nâng cao
@@ -106,8 +106,9 @@
         <div class="btn-group" style="margin-left:auto;gap:8px;flex-wrap:wrap;">
           <button type="button" id="btnAgRefreshShopeeCookie" class="btn btn-ghost btn-sm hidden">🔑 Làm mới Cookie SG</button>
           <button type="button" id="btnAgCaptureShopeeCookie" class="btn btn-primary btn-sm hidden">📥 Hút Cookie vừa xác minh</button>
-          <button type="button" id="btnAgResumeCheckpoint" class="btn btn-primary btn-sm">▶ Tiếp tục làm nốt</button>
-          <button type="button" id="btnAgExportCheckpoint" class="btn btn-ghost btn-sm">📥 Xuất SP đã lấy được</button>
+          <button type="button" id="btnAgRecheckCheckpoint" class="btn btn-primary btn-sm" title="Cứu toàn bộ link đã cào trong phiên dở này, cào lại % & tiền hoa hồng mới nhất (16 luồng) và xuất ngay file Excel 10 cột">💰 Cứu &amp; Cào lại HH</button>
+          <button type="button" id="btnAgResumeCheckpoint" class="btn btn-ghost btn-sm" style="font-weight:600;">▶ Tiếp tục làm nốt</button>
+          <button type="button" id="btnAgExportCheckpoint" class="btn btn-ghost btn-sm">📥 Xuất nhanh SP đã lưu</button>
           <button type="button" id="btnAgDiscardCheckpoint" class="btn btn-ghost btn-sm">✕ Bỏ qua</button>
         </div>
       </div>
@@ -194,6 +195,9 @@
           </div>
 
           <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;">
+            <button type="button" id="btnToggleRecheckDrawer" class="ui-chip" title="Cứu các link đã cào dở, nạp từ file Excel (.xlsx/.csv/.txt) hoặc dán link Shopee SG để cào lại hoa hồng mới nhất & xuất Excel">
+              💰 Cứu Link &amp; Cào lại HH
+            </button>
             <button type="button" id="btnToggleAdvOptsDrawer" class="ui-chip" title="Mở các tùy chọn chi tiết về số lượng, giá, tốc độ & định dạng Excel">
               ⚙️ Tùy chỉnh thêm
             </button>
@@ -206,6 +210,41 @@
               <span id="agSchedChipDot" class="badge badge-green hidden" style="margin-left:4px;height:18px;">ON</span>
             </button>
           </div>
+        </div>
+
+        <!-- COLLAPSIBLE SMART DRAWER: RESCUE SCRAPED LINKS & RE-CHECK COMMISSION -->
+        <div id="agRecheckDrawer" class="ag-batch-drawer hidden">
+          <div class="field-label-row" style="margin-bottom:10px;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:13.5px;">💰 Cứu Link Đã Cào &amp; Cào Lại Hoa Hồng Mới Nhất (Bỏ check ảnh · 16–32 luồng)</strong>
+              <p class="muted" style="margin-top:2px;">Nạp lại link từ phiên dở, bộ nhớ máy, chọn file Excel/TXT cũ hoặc dán danh sách link Shopee SG — tool tự cào mới % &amp; tiền hoa hồng và xuất file Excel 10 cột.</p>
+            </div>
+            <span id="agRecheckCountBadge" class="badge badge-blue">0 link sẵn sàng</span>
+          </div>
+
+          <input type="file" id="agRecheckFileInput" accept=".xlsx,.csv,.tsv,.txt" multiple class="hidden" />
+          <div class="btn-group" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btnPickRecheckFiles" class="btn btn-ghost btn-sm">📁 Chọn file .xlsx / .csv / .txt</button>
+            <button type="button" id="btnRecheckLoadCp" class="btn btn-ghost btn-sm">💾 Nạp từ Phiên cào dở</button>
+            <button type="button" id="btnRecheckLoadLatest" class="btn btn-ghost btn-sm">📋 Nạp từ Lô gần nhất</button>
+            <button type="button" id="btnRecheckLoadCache" class="btn btn-ghost btn-sm" title="Khôi phục toàn bộ link sản phẩm Shopee SG mà máy này từng quét trong bộ nhớ SQLite">🧠 Cứu từ Bộ nhớ máy</button>
+            <button type="button" id="btnClearRecheckInput" class="btn btn-ghost btn-xs" style="margin-left:auto;">Xoá trắng</button>
+          </div>
+
+          <div id="agRecheckFilesBanner" class="prod-sub text-green hidden" style="margin-bottom:8px;"></div>
+
+          <textarea id="agRecheckLinksInput" rows="4" class="mono-input" placeholder="Dán danh sách link Shopee SG (mỗi dòng 1 link, hoặc bấm các nút Nạp ở trên)...&#10;VD: https://shopee.sg/product/123456/78901234"></textarea>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;">
+            <label class="checkbox-line" title="Mặc định chỉ xuất các sản phẩm có hoa hồng > 0%. Tick ô này nếu bạn muốn giữ cả các link 0% hoa hồng để đối chiếu.">
+              <input type="checkbox" id="agRecheckKeepZeroChk" />
+              <span>Giữ cả link 0% hoa hồng trong file xuất (mặc định chỉ lấy SP có HH &gt; 0%)</span>
+            </label>
+            <button type="button" id="btnStartRecheckLinks" class="btn btn-primary btn-sm" style="padding:8px 16px;font-weight:600;">
+              💰 Cào lại Hoa Hồng &amp; Xuất Excel
+            </button>
+          </div>
+          <div id="agRecheckStatusMsg" class="status-msg muted" style="margin-top:6px;">Mẹo: Nếu đang có thanh thông báo phiên dở ở đầu trang, bạn chỉ cần bấm thẳng nút <strong>💰 Cứu &amp; Cào lại HH</strong> là xong!</div>
         </div>
 
         <!-- COLLAPSIBLE ADVANCED OPTIONS DRAWER (Hidden by default — optimal fastest preset already active!) -->
@@ -1135,8 +1174,8 @@
     </div>
   </div>
 
-  <script src="/wallpaper-scenes.js?v=2.12.3"></script>
-  <script src="/ascii-theme-engine.js?v=2.12.3"></script>
-  <script src="/app.js?v=2.12.3"></script>
+  <script src="/wallpaper-scenes.js?v=2.13.0"></script>
+  <script src="/ascii-theme-engine.js?v=2.13.0"></script>
+  <script src="/app.js?v=2.13.0"></script>
 </body>
 </html>

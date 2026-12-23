@@ -1,7 +1,7 @@
 {
   "name": "Shopee SG Hunter",
-  "version": "2.12.3",
-  "build": 32,
-  "releasedAt": "2026-12-23T03:01:29.884Z",
-  "notes": "Fix triet de loi may khac cap nhat van cao anh: tu dong di tru DB cau hinh cu (configSchemaVersion 2123) ep tat buoc cao anh (step4Mode=skip), minUsd=0, mo 16 luong check HH, don cache 0% loi va chong cache trinh duyet ?v=2.12.3"
+  "version": "2.13.0",
+  "build": 33,
+  "releasedAt": "2026-12-23T04:10:50.652Z",
+  "notes": "Them tinh nang 1-click Cuu Link Da Cao & Cao Lai Hoa Hong Moi Nhat (tren thanh Phien cao do, tu Bo nho may SQLite, hoac tu file Excel/TXT/link dan truc tiep) voi 16-32 luong check HH song song, bao toan link Pha 2C trong Checkpoint va xuat file Excel 10 cot day du Hoa Hong"
 }

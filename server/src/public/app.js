@@ -1802,8 +1802,10 @@
     drawer.classList.toggle('hidden', !willOpen);
     btn?.classList.toggle('active', willOpen);
     if (willOpen) {
+      document.getElementById('agRecheckDrawer')?.classList.add('hidden');
       document.getElementById('agBlacklistDrawer')?.classList.add('hidden');
       document.getElementById('agBatchScheduleDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleRecheckDrawer')?.classList.remove('active');
       document.getElementById('btnToggleBlacklistDrawer')?.classList.remove('active');
       document.getElementById('btnToggleBatchDrawer')?.classList.remove('active');
     }
@@ -2128,9 +2130,12 @@
       if (showBanner) {
         const txtEl = document.getElementById('agResumeBannerText');
         const expBtn = document.getElementById('btnAgExportCheckpoint');
+        const recheckCpBtn = document.getElementById('btnAgRecheckCheckpoint');
         const refCookieBtn = document.getElementById('btnAgRefreshShopeeCookie');
         const completedCnt = Number(cp.completedCount || 0);
         const pendingCnt = Number(cp.pendingCount || 0);
+        const commPendingCnt = Number(cp.commPendingCount || 0);
+        const rescuedCnt = Number(cp.rescuedLinkCount || completedCnt + pendingCnt + commPendingCnt);
         const remKw = Number(cp.remainingKwCount || 0);
         const totalKw = Number(cp.totalKwCount || 0);
         const is418 = cp.pausedReason === 'shopee_418';
@@ -2141,18 +2146,24 @@
             is418
               ? `<strong>⚠️ Tạm dừng do Shopee gate 418 — "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`
               : `<strong>Phiên cào dở "${esc(shortCpNiche)}"</strong>${esc(savedStr)}:`,
-            `đã giữ an toàn <strong>${completedCnt.toLocaleString()} SP có ảnh</strong>`,
+            `đã giữ an toàn <strong>${completedCnt.toLocaleString()} SP</strong>`,
           ];
-          if (pendingCnt > 0) parts.push(`còn <strong>${pendingCnt.toLocaleString()} SP</strong> chờ cào ảnh`);
+          if (pendingCnt > 0) parts.push(`còn <strong>${pendingCnt.toLocaleString()} SP</strong> chờ xuất`);
+          if (commPendingCnt > 0) parts.push(`<strong>${commPendingCnt.toLocaleString()} link</strong> chờ check HH`);
           if (remKw > 0) parts.push(`<strong>${remKw}/${totalKw}</strong> từ khóa chưa xong`);
           txtEl.innerHTML = parts.join(' · ');
         }
         if (refCookieBtn) {
           refCookieBtn.classList.toggle('hidden', !is418);
         }
+        if (recheckCpBtn) {
+          recheckCpBtn.classList.toggle('hidden', rescuedCnt <= 0);
+          recheckCpBtn.textContent = `💰 Cứu & Cào lại HH (${rescuedCnt.toLocaleString()} link)`;
+        }
         if (expBtn) {
-          expBtn.classList.toggle('hidden', completedCnt <= 0);
-          expBtn.textContent = `📥 Xuất ${completedCnt.toLocaleString()} SP đã cào được`;
+          const quickExportable = completedCnt + pendingCnt;
+          expBtn.classList.toggle('hidden', quickExportable <= 0);
+          expBtn.textContent = `📥 Xuất nhanh ${quickExportable.toLocaleString()} SP`;
         }
       }
     }
@@ -2619,8 +2630,10 @@
     const isHidden = drawer.classList.toggle('hidden');
     e.currentTarget.classList.toggle('active', !isHidden);
     if (!isHidden) {
+      document.getElementById('agRecheckDrawer')?.classList.add('hidden');
       document.getElementById('agAdvancedOptsDrawer')?.classList.add('hidden');
       document.getElementById('agBatchScheduleDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleRecheckDrawer')?.classList.remove('active');
       document.getElementById('btnToggleAdvOptsDrawer')?.classList.remove('active');
       document.getElementById('btnToggleBatchDrawer')?.classList.remove('active');
     }
@@ -2695,8 +2708,10 @@
     const isHidden = drawer.classList.toggle('hidden');
     e.currentTarget.classList.toggle('active', !isHidden);
     if (!isHidden) {
+      document.getElementById('agRecheckDrawer')?.classList.add('hidden');
       document.getElementById('agAdvancedOptsDrawer')?.classList.add('hidden');
       document.getElementById('agBlacklistDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleRecheckDrawer')?.classList.remove('active');
       document.getElementById('btnToggleAdvOptsDrawer')?.classList.remove('active');
       document.getElementById('btnToggleBlacklistDrawer')?.classList.remove('active');
     }
@@ -2806,7 +2821,253 @@
     await api('/api/agent/pipeline/stop', { method: 'POST' }).catch(() => {});
   });
 
-  // --- AUTO-CHECKPOINT RECOVERY BANNER HANDLERS ---
+  // --- AUTO-CHECKPOINT RECOVERY BANNER & LINK RESCUE / COMMISSION RE-CHECK HANDLERS ---
+  let stagedRecheckFiles = []; // [{ name, base64 }]
+
+  function countValidRecheckLines() {
+    const raw = String(document.getElementById('agRecheckLinksInput')?.value || '');
+    const seen = new Set();
+    for (const line of raw.split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s || s.startsWith('#')) continue;
+      if (/shopee\.|shp\.ee|\d{4,}[/:.\s]+\d{5,}|^\d{6,}$/i.test(s)) {
+        seen.add(s.toLowerCase());
+      }
+    }
+    return seen.size;
+  }
+
+  function refreshRecheckCounterBadge() {
+    const badge = document.getElementById('agRecheckCountBadge');
+    const filesBanner = document.getElementById('agRecheckFilesBanner');
+    const lineCnt = countValidRecheckLines();
+    const fileCnt = stagedRecheckFiles.length;
+    if (badge) {
+      if (lineCnt > 0 && fileCnt > 0) {
+        badge.textContent = `${lineCnt.toLocaleString()} link + ${fileCnt} file`;
+        badge.className = 'badge badge-green';
+      } else if (lineCnt > 0) {
+        badge.textContent = `${lineCnt.toLocaleString()} link sẵn sàng`;
+        badge.className = 'badge badge-green';
+      } else if (fileCnt > 0) {
+        badge.textContent = `Đã chọn ${fileCnt} file`;
+        badge.className = 'badge badge-green';
+      } else {
+        badge.textContent = '0 link sẵn sàng';
+        badge.className = 'badge badge-gray';
+      }
+    }
+    if (filesBanner) {
+      if (fileCnt > 0) {
+        filesBanner.textContent = `📎 Đã đính kèm ${fileCnt} file: ${stagedRecheckFiles.map((f) => f.name).join(', ')} (tự giữ nguyên Tên SP, Giá, Ảnh & Mô tả có sẵn trong file!)`;
+        filesBanner.classList.remove('hidden');
+      } else {
+        filesBanner.textContent = '';
+        filesBanner.classList.add('hidden');
+      }
+    }
+  }
+
+  async function refreshRescuableSourceButtonLabels() {
+    try {
+      const snap = await api('/api/agent/pipeline/rescuable-links?checkpoint=0');
+      const c = snap?.counts || {};
+      const cpTotal = Math.max(Number(c.checkpointCount || 0), Number(c.partialExcelCount || 0));
+      const latestTotal = Math.max(Number(c.lastRunCount || 0), Number(c.latestExcelCount || 0));
+      const cacheTotal = Number(c.recentCacheCount || 0);
+      const cpBtn = document.getElementById('btnRecheckLoadCp');
+      const latBtn = document.getElementById('btnRecheckLoadLatest');
+      const cacheBtn = document.getElementById('btnRecheckLoadCache');
+      if (cpBtn) cpBtn.textContent = cpTotal > 0 ? `💾 Nạp từ Phiên dở (${cpTotal.toLocaleString()})` : '💾 Nạp từ Phiên cào dở';
+      if (latBtn) latBtn.textContent = latestTotal > 0 ? `📋 Nạp Lô gần nhất (${latestTotal.toLocaleString()})` : '📋 Nạp từ Lô gần nhất';
+      if (cacheBtn) cacheBtn.textContent = cacheTotal > 0 ? `🧠 Cứu từ Bộ nhớ máy (${cacheTotal.toLocaleString()})` : '🧠 Cứu từ Bộ nhớ máy';
+    } catch (_) {}
+  }
+
+  document.getElementById('btnToggleRecheckDrawer')?.addEventListener('click', () => {
+    const drawer = document.getElementById('agRecheckDrawer');
+    const btn = document.getElementById('btnToggleRecheckDrawer');
+    if (!drawer) return;
+    const willOpen = drawer.classList.contains('hidden');
+    drawer.classList.toggle('hidden', !willOpen);
+    btn?.classList.toggle('active', willOpen);
+    if (willOpen) {
+      document.getElementById('agAdvancedOptsDrawer')?.classList.add('hidden');
+      document.getElementById('agBlacklistDrawer')?.classList.add('hidden');
+      document.getElementById('agBatchScheduleDrawer')?.classList.add('hidden');
+      document.getElementById('btnToggleAdvOptsDrawer')?.classList.remove('active');
+      document.getElementById('btnToggleBlacklistDrawer')?.classList.remove('active');
+      document.getElementById('btnToggleBatchDrawer')?.classList.remove('active');
+      refreshRecheckCounterBadge();
+      refreshRescuableSourceButtonLabels();
+    }
+  });
+
+  document.getElementById('agRecheckLinksInput')?.addEventListener('input', refreshRecheckCounterBadge);
+
+  document.getElementById('btnPickRecheckFiles')?.addEventListener('click', () => {
+    document.getElementById('agRecheckFileInput')?.click();
+  });
+
+  document.getElementById('agRecheckFileInput')?.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const msgEl = document.getElementById('agRecheckStatusMsg');
+    const readAsBase64 = (file) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          resolve({ name: file.name, base64: b64 });
+        };
+        reader.onerror = () => reject(new Error(`Không đọc được file ${file.name}`));
+        reader.readAsDataURL(file);
+      });
+    try {
+      const loaded = await Promise.all(files.map(readAsBase64));
+      const byName = new Map(stagedRecheckFiles.map((f) => [f.name, f]));
+      for (const f of loaded) byName.set(f.name, f);
+      stagedRecheckFiles = [...byName.values()];
+      e.target.value = '';
+      refreshRecheckCounterBadge();
+      if (msgEl) {
+        msgEl.textContent = `✓ Đã nạp ${stagedRecheckFiles.length} file. Bấm "💰 Cào lại Hoa Hồng & Xuất Excel" để cào mới hoa hồng ngay!`;
+        msgEl.className = 'status-msg text-green';
+      }
+    } catch (err) {
+      if (msgEl) {
+        msgEl.textContent = '✕ ' + err.message;
+        msgEl.className = 'status-msg text-red';
+      }
+    }
+  });
+
+  async function appendRescuedLinksFromApi(queryParams, sourceDesc) {
+    const msgEl = document.getElementById('agRecheckStatusMsg');
+    const inp = document.getElementById('agRecheckLinksInput');
+    if (msgEl) {
+      msgEl.textContent = `⏳ Đang quét & gom link từ ${sourceDesc}...`;
+      msgEl.className = 'status-msg text-blue';
+    }
+    try {
+      const snap = await api(`/api/agent/pipeline/rescuable-links?${queryParams}`);
+      const items = Array.isArray(snap?.items) ? snap.items : [];
+      if (!items.length) {
+        if (msgEl) {
+          msgEl.textContent = `⚠️ Không tìm thấy link nào trong ${sourceDesc} trên máy này.`;
+          msgEl.className = 'status-msg text-orange';
+        }
+        return;
+      }
+      const existingLines = String(inp?.value || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const seen = new Set(existingLines.map((s) => s.toLowerCase()));
+      let added = 0;
+      for (const it of items) {
+        const u = String(it.url || (it.shop_id && it.item_id ? `https://shopee.sg/product/${it.shop_id}/${it.item_id}` : '')).trim();
+        if (!u || seen.has(u.toLowerCase())) continue;
+        seen.add(u.toLowerCase());
+        existingLines.push(u);
+        added++;
+      }
+      if (inp) inp.value = existingLines.join('\n');
+      refreshRecheckCounterBadge();
+      if (msgEl) {
+        msgEl.textContent = `✓ Đã cứu & nạp +${added.toLocaleString()} link không trùng từ ${sourceDesc} (tổng ${existingLines.length.toLocaleString()} link — tự khôi phục tên, giá & ảnh sẵn có trong máy)!`;
+        msgEl.className = 'status-msg text-green';
+      }
+    } catch (err) {
+      if (msgEl) {
+        msgEl.textContent = '✕ ' + err.message;
+        msgEl.className = 'status-msg text-red';
+      }
+    }
+  }
+
+  document.getElementById('btnRecheckLoadCp')?.addEventListener('click', () => {
+    appendRescuedLinksFromApi('checkpoint=1', 'Phiên cào dở');
+  });
+  document.getElementById('btnRecheckLoadLatest')?.addEventListener('click', () => {
+    appendRescuedLinksFromApi('checkpoint=0&last_run=1&latest_excel=1', 'Lô gần nhất');
+  });
+  document.getElementById('btnRecheckLoadCache')?.addEventListener('click', () => {
+    appendRescuedLinksFromApi('checkpoint=1&last_run=1&latest_excel=1&recent_cache=1', 'Bộ nhớ máy (Phiên dở + Cache SQLite)');
+  });
+
+  document.getElementById('btnClearRecheckInput')?.addEventListener('click', () => {
+    const inp = document.getElementById('agRecheckLinksInput');
+    if (inp) inp.value = '';
+    stagedRecheckFiles = [];
+    const fileInp = document.getElementById('agRecheckFileInput');
+    if (fileInp) fileInp.value = '';
+    refreshRecheckCounterBadge();
+    const msgEl = document.getElementById('agRecheckStatusMsg');
+    if (msgEl) {
+      msgEl.textContent = 'Đã xoá danh sách link & file đính kèm.';
+      msgEl.className = 'status-msg muted';
+    }
+  });
+
+  document.getElementById('btnStartRecheckLinks')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnStartRecheckLinks');
+    const msgEl = document.getElementById('agRecheckStatusMsg');
+    const rawLinks = String(document.getElementById('agRecheckLinksInput')?.value || '').trim();
+    if (!rawLinks && !stagedRecheckFiles.length) {
+      if (msgEl) {
+        msgEl.textContent = '⚠️ Hãy chọn file (.xlsx/.csv/.txt), bấm nút Nạp ở trên hoặc dán ít nhất 1 link Shopee SG.';
+        msgEl.className = 'status-msg text-orange';
+      }
+      return;
+    }
+    const base = collectAgentRunBasePayload();
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/agent/pipeline/recheck-links', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...base,
+          raw_links: rawLinks,
+          files: stagedRecheckFiles,
+          keep_zero_commission: Boolean(document.getElementById('agRecheckKeepZeroChk')?.checked),
+        }),
+      });
+      renderAgentState(res.state, null);
+      startAgentPolling();
+      if (msgEl) {
+        msgEl.textContent = '🚀 Đang cào lại hoa hồng mới nhất ở bên dưới — file Excel sẽ tự xuất khi chạy xong!';
+        msgEl.className = 'status-msg text-blue';
+      }
+    } catch (e) {
+      showModal('Chưa thể cào lại hoa hồng', `<p class="text-red">${esc(e.message)}</p>`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btnAgRecheckCheckpoint')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnAgRecheckCheckpoint');
+    if (btn) btn.disabled = true;
+    try {
+      const base = collectAgentRunBasePayload();
+      const res = await api('/api/agent/pipeline/recheck-links', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...base,
+          from_checkpoint: true,
+        }),
+      });
+      renderAgentState(res.state, null);
+      startAgentPolling();
+    } catch (e) {
+      showModal('Lỗi cứu link & cào lại hoa hồng', `<p class="text-red">${esc(e.message)}</p>`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   document.getElementById('btnAgResumeCheckpoint')?.addEventListener('click', async () => {
     const btn = document.getElementById('btnAgResumeCheckpoint');
     if (btn) btn.disabled = true;
