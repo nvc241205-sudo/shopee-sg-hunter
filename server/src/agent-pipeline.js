@@ -65,7 +65,9 @@ export {
 
 const __agentDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DATA_DIR = path.resolve(__agentDir, '../../data');
+const CURRENT_CFG_SCHEMA_VERSION = 2123;
 const DEFAULT_PIPELINE_CFG = {
+  configSchemaVersion: CURRENT_CFG_SCHEMA_VERSION,
   niche: 'smart kitchen gadgets',
   keywordCount: 15,
   keywordSource: 'shopee_turbo', // 'shopee_turbo' (default 0.5-2s live Shopee SG) | 'muse' | 'hybrid'
@@ -156,7 +158,7 @@ function createEmptyAgentRun() {
     cdpOkCount: 0,
     apiOkCount: 0,
     cdpActiveBrowsers: 0,
-    step4Mode: 'image_api',
+    step4Mode: 'skip',
     imageEndpointsCount: 1,
     rescueTotalCount: 0,
     rescueDoneCount: 0,
@@ -275,8 +277,27 @@ export async function getAgentPipelineConfig(db, workspaceId = 'default') {
   try {
     const row = await db.get(`SELECT value_json FROM app_settings WHERE key = 'agent_pipeline_config'`);
     if (row?.value_json) {
-      const merged = { ...baseCfg, ...JSON.parse(row.value_json) };
+      const parsed = JSON.parse(row.value_json);
+      const merged = { ...baseCfg, ...parsed };
       merged.outputDir = resolveSafeOutputDir(merged.outputDir, wsPaths);
+      // One-time automatic migration for machines upgrading from older versions (< v2.12.3):
+      // ensures Step 4 image crawling is turned OFF, min commission floor is 0, 16 comm threads enabled,
+      // and poisoned 0%-commission cache rows from old 90-item batches are cleaned automatically!
+      if (Number(parsed?.configSchemaVersion || 0) < CURRENT_CFG_SCHEMA_VERSION) {
+        merged.step4Mode = 'skip';
+        merged.minUsd = 0;
+        merged.commConcurrency = Math.max(16, Number(merged.commConcurrency) || 16);
+        merged.keywordSource = 'shopee_turbo';
+        merged.configSchemaVersion = CURRENT_CFG_SCHEMA_VERSION;
+        try {
+          await db.run(
+            `INSERT INTO app_settings (key, value_json, updated_at) VALUES ('agent_pipeline_config', ?, ?)
+             ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+            [JSON.stringify(merged), Date.now()]
+          );
+          await db.run(`DELETE FROM agent_comm_cache WHERE commission_rate <= 0`).catch(() => {});
+        } catch (_) {}
+      }
       return merged;
     }
   } catch (_) {}
@@ -285,7 +306,7 @@ export async function getAgentPipelineConfig(db, workspaceId = 'default') {
 
 export async function saveAgentPipelineConfig(db, partial = {}, workspaceId = 'default') {
   const cur = await getAgentPipelineConfig(db, workspaceId);
-  const next = { ...cur, ...partial };
+  const next = { ...cur, ...partial, configSchemaVersion: CURRENT_CFG_SCHEMA_VERSION };
   await db.run(
     `INSERT INTO app_settings (key, value_json, updated_at) VALUES ('agent_pipeline_config', ?, ?)
      ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
@@ -2924,11 +2945,17 @@ export async function resumeAgentPipeline(dbOrCtx) {
   if (!cp) {
     throw new Error('Không tìm thấy phiên cào dở nào để tiếp tục.');
   }
+  const curCfg = await getAgentPipelineConfig(db, workspaceId);
   const baseCfg = cp.config && typeof cp.config === 'object' ? cp.config : {};
+  const isLegacyCp = Number(baseCfg.configSchemaVersion || 0) < CURRENT_CFG_SCHEMA_VERSION;
   return startAgentPipeline(
     { db, workspaceId },
     {
       ...baseCfg,
+      step4Mode: isLegacyCp ? curCfg.step4Mode || 'skip' : baseCfg.step4Mode || curCfg.step4Mode || 'skip',
+      commConcurrency: isLegacyCp
+        ? curCfg.commConcurrency || 16
+        : baseCfg.commConcurrency || curCfg.commConcurrency || 16,
       niche: cp.niche || baseCfg.niche || '',
       resumeFromCheckpoint: cp,
     }

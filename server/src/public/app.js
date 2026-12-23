@@ -1950,7 +1950,7 @@
     btn.addEventListener('click', () => {
       const sel = document.getElementById('agStep4Mode');
       if (sel) {
-        sel.value = btn.dataset.step4Mode || 'image_api';
+        sel.value = btn.dataset.step4Mode || 'skip';
         sel.dataset.userTouched = '1';
       }
       syncStyleguideChips();
@@ -1962,7 +1962,7 @@
     const cdpBrowsers = Math.min(20, Math.max(1, Number(document.getElementById('agCdpBrowsersInput')?.value) || 10));
     const cdpTabs = Math.min(4, Math.max(1, Number(document.getElementById('agCdpTabsInput')?.value) || 2));
     const rawEndpoints = String(document.getElementById('agImageEndpointsInput')?.value || '').trim();
-    const step4Mode = document.getElementById('agStep4Mode')?.value || 'image_api';
+    const step4Mode = document.getElementById('agStep4Mode')?.value || 'skip';
     try {
       const res = await api('/api/agent/config', {
         method: 'POST',
